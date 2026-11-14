@@ -1,0 +1,5 @@
+# 允许执行构建脚本的依赖（pnpm v10+ 安全机制，v12 使用 allowBuilds 语法）。
+# esbuild 的 postinstall 只是兜底拷贝（平台二进制经 optionalDependencies 分发），
+# 但显式批准可避免 pnpm i 报 ERR_PNPM_IGNORED_BUILDS。
+allowBuilds:
+  esbuild: true

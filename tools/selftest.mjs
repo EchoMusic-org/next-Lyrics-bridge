@@ -357,7 +357,8 @@ function createFixture() {
 // —— 主流程 ——
 async function main() {
   const { StubWinIsland } = await import('./stub-server.mjs')
-  const bridge = await import('../src/main.mjs')
+  // BRIDGE_ENTRY 环境变量可指定被测入口（默认源码；设为 ../dist/main.mjs 可测真实 bundle）
+  const bridge = await import(process.env.BRIDGE_ENTRY || '../src/main.mjs')
 
   const stub = new StubWinIsland({ log: () => { } })
   const port = await stub.listen(0)
