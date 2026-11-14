@@ -1,0 +1,19 @@
+{
+  "name": "next-lyrics-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "EchoMusicNext 灵动岛歌词桥接插件",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "pack": "node scripts/build.js && node scripts/pack.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

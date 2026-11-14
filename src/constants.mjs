@@ -1,0 +1,28 @@
+// 协议与运行时常量（与旧版 Lyrics-bridge 保持一致的阈值）
+export const DEFAULT_SERVER_URL = 'ws://127.0.0.1:17195'
+export const SEEK_PATH = '/seek'
+export const COVER_SIZE = 400
+export const COVER_TIMEOUT_MS = 5000
+export const MAX_COVER_BYTES = 4 * 1024 * 1024
+export const MAX_COVER_CACHE_SIZE = 20
+export const SEEK_THRESHOLD_MS = 2000
+export const MIN_SEEK_SYNC_INTERVAL_MS = 10
+export const MAX_SEEK_SYNC_INTERVAL_MS = 1000
+export const PING_INTERVAL_MS = 10000
+export const TOAST_DURATION_MS = 4000
+export const SEEK_MARK_CLEAR_DELAY_MS = 1500
+export const RECONNECT_DELAY_MS = 5000
+
+// 插件身份（软件信息命令回复用，与 manifest.json 保持一致）
+export const PLUGIN_NAME = '灵动岛歌词'
+export const PLUGIN_VERSION = '1.0.0'
+export const PLUGIN_AUTHOR = 'xiaotian2333'
+
+// 宿主侧限制与差异
+// Next 音量为 0..150（含增益），协议音量为 0..100，按线性比例往返映射
+export const NEXT_VOLUME_MAX = 150
+export const PROTOCOL_VOLUME_MAX = 100
+
+// 包内辅助进程路径（仅 Windows 构建存在）
+export const PROCESS_EXECUTABLE = 'bin/EchoMusic-Lyrics-WinIsland.exe'
+export const PROCESS_CWD = 'bin'

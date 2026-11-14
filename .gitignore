@@ -1,0 +1,6 @@
+node_modules/
+dist/
+bin/
+*.echomod
+.DS_Store
+winisland-release.json

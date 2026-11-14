@@ -1,0 +1,14 @@
+{
+  "format": "echomod",
+  "id": "next-Lyrics-bridge",
+  "name": "灵动岛歌词",
+  "version": "1.0.0",
+  "description": "将 EchoMusicNext 的歌词与播放状态推送到 EchoMusic-Lyrics-WinIsland（Windows 灵动岛歌词），并接收其播放控制指令",
+  "author": "xiaotian2333",
+  "entry": "main.mjs",
+  "contexts": ["main"],
+  "capabilities": ["process", "tcp", "unrestrictedNetwork"],
+  "repo": "https://github.com/EchoMusic-org/next-Lyrics-bridge",
+  "homepage": "https://github.com/EchoMusic-org/next-Lyrics-bridge",
+  "tags": ["lyrics", "bridge", "winisland"]
+}

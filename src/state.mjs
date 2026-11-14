@@ -1,0 +1,49 @@
+// 运行时状态工厂：所有可变状态集中于此，便于 dispose 统一清理
+export function createState() {
+  return {
+    // WebSocket 客户端实例（src/wsClient.mjs 的 WebSocketClient）
+    ws: null,
+    seekWs: null,
+    // 定时器注册句柄（ctx.setTimer 返回，dispose 取消）
+    pingLease: null,
+    seekLease: null,
+    reconnectLease: null,
+    seekClearLease: null,
+    connecting: false,
+    seekConnecting: false,
+    seekInterval: 0,
+    seekSyncToken: 0,
+    seq: 0,
+    // 事件订阅注册句柄
+    playerEventLeases: [],
+    stateWatchLease: null,
+    lyricLease: null,
+    // 归一化快照（snapshot.mjs 维护）；歌词独立保存，不随快照事件重建
+    latestSnapshot: null,
+    lyric: null,
+    lastLyricLinesRef: null,
+    lyricDocSeq: 0,
+    // 差分去重键
+    lastTrackKey: '',
+    lastTrackIdentity: null,
+    watchTrackKey: '',
+    lastSentMusicDataKey: '',
+    lastSentFavoriteStateKey: '',
+    lastSentVolumeKey: '',
+    lastSentPlayModeKey: '',
+    lastIsPlaying: false,
+    lastPositionMs: 0,
+    lastPositionTimestamp: 0,
+    lastServerSeekTriggered: false,
+    // 已启动的辅助进程（launch 结果：{ id, pid, ... }）
+    helperProcesses: [],
+    disposed: false,
+    // 封面 base64 LRU 缓存
+    coverBase64Cache: new Map(),
+  }
+}
+
+export function nextSeq(state) {
+  state.seq += 1
+  return state.seq
+}
