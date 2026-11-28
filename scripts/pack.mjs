@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const DIST = join(ROOT, 'dist')
-const OUTPUT = join(DIST, 'next-Lyrics-bridge.echomod')
+const OUTPUT = join(DIST, 'next-lyrics-bridge.echomod')
 
 // 解析 --exe 参数
 const exeArgIndex = process.argv.indexOf('--exe')

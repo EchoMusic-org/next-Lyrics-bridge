@@ -190,7 +190,7 @@ function createMockContext(options) {
   let lyricWatcher = null
 
   const ctx = {
-    id: 'next-Lyrics-bridge',
+    id: 'next-lyrics-bridge',
     io: {
       readValue: key => immediateOp(ioData[key]),
       writeValue: (key, value) => {

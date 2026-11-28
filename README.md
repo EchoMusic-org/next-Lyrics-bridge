@@ -1,4 +1,4 @@
-# next-Lyrics-bridge
+# next-lyrics-bridge
 
 EchoMusicNext 的灵动岛歌词桥接插件：把播放器中的歌词与播放状态通过 WebSocket 实时推送给外部歌词软件 [EchoMusic-Lyrics-WinIsland](https://github.com/xiaotian2333/EchoMusic-Lyrics-WinIsland)（Windows 灵动岛歌词），并接收对方的播放控制指令回控播放器。
 
@@ -26,7 +26,7 @@ EchoMusicNext 的灵动岛歌词桥接插件：把播放器中的歌词与播放
 
 ## 安装
 
-1. 从本仓库的 Release 下载 `next-Lyrics-bridge.echomod`
+1. 从本仓库的 Release 下载 `next-lyrics-bridge.echomod`
 2. EchoMusicNext → 插件管理 → 安装插件，选择下载的 `.echomod` 文件
 3. Windows 上首次启动辅助进程会弹出授权确认（按 exe 内容 SHA-256 记忆授权）
 4. 在插件设置中确认服务端地址（默认 `ws://127.0.0.1:17195`）
@@ -38,7 +38,7 @@ EchoMusicNext 的灵动岛歌词桥接插件：把播放器中的歌词与播放
 ```bash
 pnpm i          # 安装 esbuild（devDependency）
 pnpm build      # esbuild 打包 src/main.mjs → dist/main.mjs
-pnpm pack       # 构建 + 组装 dist/next-Lyrics-bridge.echomod
+pnpm pack       # 构建 + 组装 dist/next-lyrics-bridge.echomod
 node tools/selftest.mjs   # 协议桩端到端自测（Node，无宿主依赖）
 node tools/stub-server.mjs 17195   # 独立运行协议桩，配合宿主联调
 ```

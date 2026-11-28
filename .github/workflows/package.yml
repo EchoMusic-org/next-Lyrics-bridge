@@ -1,4 +1,4 @@
-name: Package next-Lyrics-bridge
+name: Package next-lyrics-bridge
 
 on:
   push:
@@ -17,10 +17,10 @@ permissions:
 
 jobs:
   package:
-    name: Package next-Lyrics-bridge.echomod
+    name: Package next-lyrics-bridge.echomod
     runs-on: ubuntu-latest
     env:
-      PACKAGE_NAME: next-Lyrics-bridge.echomod
+      PACKAGE_NAME: next-lyrics-bridge.echomod
       WINISLAND_REPO: xiaotian2333/EchoMusic-Lyrics-WinIsland
 
     steps:
@@ -83,7 +83,7 @@ jobs:
           print()
           print(f"- 打包 EchoMusic-Lyrics-WinIsland：`{version}`")
           print(f"- 架构：`{architecture}`")
-          print("- 产物：`next-Lyrics-bridge.echomod`")
+          print("- 产物：`next-lyrics-bridge.echomod`")
           PY
 
           exe_name="EchoMusic-Lyrics-WinIsland-${architecture}.exe"
@@ -137,7 +137,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: next-Lyrics-bridge
-          path: dist/next-Lyrics-bridge.echomod
+          path: dist/next-lyrics-bridge.echomod
           if-no-files-found: error
 
       - name: Upload package to tag release
