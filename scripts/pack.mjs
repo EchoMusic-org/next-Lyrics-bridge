@@ -135,7 +135,14 @@ const entries = []
 
 const manifestPath = join(ROOT, 'manifest.json')
 if (!existsSync(manifestPath)) throw new Error('缺少 manifest.json')
-entries.push({ name: 'manifest.json', data: readFileSync(manifestPath) })
+// 发布态 manifest 的 distribution（{artifact, sha256}）由 CI 写回供插件商店使用，
+// 但宿主会直接拒绝包含该字段的包内 manifest，打包时必须剥离
+const manifestObject = JSON.parse(readFileSync(manifestPath, 'utf8'))
+delete manifestObject.distribution
+entries.push({
+  name: 'manifest.json',
+  data: Buffer.from(JSON.stringify(manifestObject, null, 2) + '\n', 'utf8'),
+})
 
 const mainPath = join(DIST, 'main.mjs')
 if (!existsSync(mainPath)) throw new Error('缺少 dist/main.mjs，请先执行构建（pnpm build）')

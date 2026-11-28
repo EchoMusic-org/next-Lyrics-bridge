@@ -75,7 +75,7 @@ jobs:
           python - "${commit_subject}" "${winisland_version}" "${architecture}" > "${release_body_file}" <<'PY'
           import sys
 
-          subject = sys.argv[1].strip() or '更新 next-Lyrics-bridge'
+          subject = sys.argv[1].strip() or '更新 next-lyrics-bridge'
           version = sys.argv[2].strip()
           architecture = sys.argv[3].strip()
 
@@ -136,7 +136,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: next-Lyrics-bridge
+          name: next-lyrics-bridge
           path: dist/next-lyrics-bridge.echomod
           if-no-files-found: error
 
@@ -158,11 +158,44 @@ jobs:
             gh release create "${tag}" "dist/${PACKAGE_NAME}" --title "${tag}" --notes-file "${release_body_file}"
           fi
 
+      # 在线插件源所需：发布态 manifest 携带 {artifact, sha256}，供商店展示
+      # 卡片与安装时核对包完整性；提交标题固定为 "Releases: v<版本>"
+      - name: Write back manifest distribution
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tag="${GITHUB_REF_NAME}"
+          sha256="$(sha256sum "dist/${PACKAGE_NAME}" | cut -d' ' -f1)"
+          artifact_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${PACKAGE_NAME}"
+          export SHA256="${sha256}" ARTIFACT_URL="${artifact_url}"
+
+          node -e "
+            const fs = require('node:fs');
+            const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+            manifest.distribution = {
+              artifact: process.env.ARTIFACT_URL,
+              sha256: process.env.SHA256,
+            };
+            fs.writeFileSync('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+          "
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json
+          if git diff --cached --quiet; then
+            echo 'manifest distribution 无变化，跳过提交'
+          else
+            git commit -m "Releases: ${tag}"
+            git push origin HEAD:main
+          fi
+
       - name: Write summary
         shell: bash
         run: |
           {
-            echo '## next-Lyrics-bridge 打包完成'
+            echo '## next-lyrics-bridge 打包完成'
             echo
             echo "- 产物：\`${PACKAGE_NAME}\`"
             echo "- EchoMusic-Lyrics-WinIsland 版本：\`${{ steps.vars.outputs.winisland_version }}\`"
