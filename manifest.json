@@ -2,7 +2,7 @@
   "format": "echomod",
   "schemaVersion": 1,
   "kind": "qml-js",
-  "id": "next-lyrics-bridge",
+  "id": "lyrics-bridge",
   "name": "灵动岛歌词",
   "version": "1.0.3",
   "description": "就是个灵动岛",
