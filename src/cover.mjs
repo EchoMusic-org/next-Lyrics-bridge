@@ -37,7 +37,10 @@ export async function fetchCoverBase64(state, ctx, url) {
       // 允许恰好 4MiB 的响应通过，超出部分由宿主拒绝后走静默失败
       maxResponseBytes: MAX_COVER_BYTES + 1,
     }))
-    const bytes = toBytes(result)
+    // 宿主契约：request 成功返回 {url, status, statusText, headers, data} 信封，
+    // arrayBuffer 响应的字节在 result.data（QByteArray → JS ArrayBuffer）；
+    // 兜底直接取 result 本体，兼容裸 buffer 形态（自测 Mock / 旧宿主）
+    const bytes = toBytes(result?.data ?? result)
     if (!bytes || bytes.length === 0 || bytes.length > MAX_COVER_BYTES) return ''
 
     const base64 = bytesToBase64(bytes)

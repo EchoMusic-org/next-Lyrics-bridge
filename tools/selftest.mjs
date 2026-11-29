@@ -6,6 +6,10 @@
 //   3. seek 回环抑制（服务端触发的 seek 不回推）
 //   4. 切歌差分 + 队列方向判断（next / prev）+ 新 MusicData
 //   5. 同曲目歌词文档更新 → MusicData 重发
+//   5b. 岛端 request_track_lyrics 命令兼容（触发 MusicData 重发）
+//   5c. 应用侧收藏变化 → set_favorite 上报（握手初始化差分基线）
+//   5d. 声明大单消息上限后，大封面 MusicData 不降级整包送达
+//   5e. 旧宿主形态（未知选项 InvalidArgument）→ 探测回退 + 大封面降级兜底
 //   6. /seek 高频同步连接开启/更新/关闭
 //   7. 断线自动重连 + 设置保存重连
 //   8. deactivate 禁用通知
@@ -93,9 +97,24 @@ function fakeLease() {
 // 宿主连接对象契约：readyState（1=open 2=closing 3=closed）、message/closed/error 信号
 // （文本为字符串、二进制为 ArrayBuffer）、sendText/close 方法；握手失败时
 // connect Operation 直接失败。协议级 ping/pong 由宿主 QWebSocket 自动应答，Mock 同样无需处理。
+// 宿主 connect 选项白名单（EchoPluginWebSocketClient.cpp，f8bd6a1 起含字节上限两项）
+const CONNECT_OPTION_KEYS = new Set([
+  'headers',
+  'protocols',
+  'connectTimeoutMs',
+  'maxMessageBytes',
+  'maxBufferedBytes',
+])
+const WS_HOST_DEFAULT_MESSAGE_BYTES = 1024 * 1024
+const WS_HOST_DEFAULT_BUFFERED_BYTES = 4 * 1024 * 1024
+
 class WebSocketMockConnection {
-  constructor(ws) {
+  constructor(ws, limits) {
     this._ws = ws
+    // 生效上限与宿主一致：声明成功即声明值（宿主仅在超出 Qt 传输能力时整条拒绝，
+    // 不会静默钳制）；未声明时为宿主默认。缓冲只是背压闸门，Mock 不模拟排队累计
+    this.messageBytesLimit = limits.messageBytes
+    this.bufferedBytesLimit = limits.bufferedBytes
     this.readyState = 1
     this._listeners = { message: [], error: [], closed: [] }
     ws.binaryType = 'arraybuffer'
@@ -136,9 +155,15 @@ class WebSocketMockConnection {
       op.reject('ConnectionClosed', 'WebSocket is not open')
       return op
     }
+    // 宿主按 UTF-8 字节计量文本（EchoPluginWebSocketClient send），超限整条 InvalidArgument 拒绝
+    const bytes = Buffer.byteLength(String(text), 'utf8')
+    if (bytes > this.messageBytesLimit) {
+      op.reject('InvalidArgument', 'WebSocket payload exceeds its byte limit')
+      return op
+    }
     try {
       this._ws.send(String(text))
-      op.resolve(String(text).length)
+      op.resolve(bytes)
     } catch (error) {
       op.reject('NetworkError', String(error))
     }
@@ -210,17 +235,58 @@ function createMockContext(options) {
       }
     },
     net: {
-      // 封面下载 Mock：一律返回 3 字节 "IMG"
+      // 封面下载 Mock：忠实宿主契约——arrayBuffer 响应返回 {url,status,statusText,headers,data}
+      // 信封（EchoPluginNetwork.cpp），字节在 data 字段；fixture.coverBytes 可注入大封面
       request: () => {
-        const bytes = new TextEncoder().encode('IMG')
+        const bytes = fixture.coverBytes || new TextEncoder().encode('IMG')
         const buffer = new ArrayBuffer(bytes.length)
         new Uint8Array(buffer).set(bytes)
-        return immediateOp(buffer)
+        return immediateOp({
+          url: fixture.track.cover,
+          status: 200,
+          statusText: 'OK',
+          headers: { 'content-type': 'image/jpeg' },
+          data: buffer,
+        })
       },
-      // 出站 WebSocket Mock：与宿主一致，connectTimeoutMs 内未完成握手视为超时
+      // 出站 WebSocket Mock：与宿主一致，connectTimeoutMs 内未完成握手视为超时；
+      // 选项白名单与字节上限校验忠实 EchoPluginWebSocketClient/PluginWebSocketLimits，
+      // fixture.wsLimitsSupport=false 时未知上限选项按旧宿主拒绝（发生在授权之前）
       webSocket: {
         connect: (url, options = {}) => {
           const op = new DeferredOp()
+          for (const key of Object.keys(options)) {
+            if (!CONNECT_OPTION_KEYS.has(key)) {
+              op.reject('InvalidArgument', 'Invalid outbound WebSocket options')
+              return op
+            }
+          }
+          let messageBytes = WS_HOST_DEFAULT_MESSAGE_BYTES
+          if (options.maxMessageBytes !== undefined) {
+            if (!fixture.wsLimitsSupport) {
+              op.reject('InvalidArgument', 'Invalid outbound WebSocket options')
+              return op
+            }
+            const value = Number(options.maxMessageBytes)
+            if (!Number.isSafeInteger(value) || value < 1) {
+              op.reject('InvalidArgument', 'maxMessageBytes must be a positive safe integer')
+              return op
+            }
+            messageBytes = value
+          }
+          let bufferedBytes = Math.max(WS_HOST_DEFAULT_BUFFERED_BYTES, messageBytes)
+          if (options.maxBufferedBytes !== undefined) {
+            if (!fixture.wsLimitsSupport) {
+              op.reject('InvalidArgument', 'Invalid outbound WebSocket options')
+              return op
+            }
+            const value = Number(options.maxBufferedBytes)
+            if (!Number.isSafeInteger(value) || value < 1 || value < messageBytes) {
+              op.reject('InvalidArgument', 'maxBufferedBytes must hold at least one message')
+              return op
+            }
+            bufferedBytes = value
+          }
           let ws
           try {
             ws = new WebSocket(String(url))
@@ -236,7 +302,7 @@ function createMockContext(options) {
           }, options.connectTimeoutMs || 10000)
           ws.addEventListener('open', () => {
             clearTimeout(timeout)
-            if (op.state === 0) op.resolve(new WebSocketMockConnection(ws))
+            if (op.state === 0) op.resolve(new WebSocketMockConnection(ws, { messageBytes, bufferedBytes }))
             else { try { ws.close() } catch { } }
           })
           ws.addEventListener('error', () => {
@@ -348,6 +414,11 @@ function createFixture() {
     favorite: false,
     volume: 75, // 宿主音量直传，连接时同时上报 volume_max 150
     playMode: 0, // ListLoop → 'list'
+    // 封面下载 Mock 字节（null = 3 字节 "IMG"）；大封面场景注入超限字节
+    coverBytes: null,
+    // 宿主是否支持 connect 选项 maxMessageBytes/maxBufferedBytes（宿主 f8bd6a1 起）；
+    // false 模拟旧宿主形态（未知选项 InvalidArgument，场景 5e 用）
+    wsLimitsSupport: true,
     trackRevision: 1,
     lyricLines: [
       {
@@ -398,7 +469,8 @@ async function main() {
   console.log('\n[场景 1] 激活插件并验证连接初始化推送')
   await bridge.activate(ctx)
 
-  const mainConn = await stub.waitMainConnection(5000, firstMainSince)
+  // 场景 5e 会销毁主连接并重连，后续场景沿用最新连接发命令，故用 let 保存引用
+  let mainConn = await stub.waitMainConnection(5000, firstMainSince)
   check('主连接已建立', Boolean(mainConn))
 
   const receivedVolume = await stub.waitMessage(
@@ -414,6 +486,13 @@ async function main() {
   )
   const playModeMessage = JSON.parse(receivedPlayMode.entry.message)
   check('连接后推送当前播放模式（ListLoop→list）', playModeMessage.payload.data.mode === 'list', JSON.stringify(playModeMessage.payload.data))
+
+  const receivedHandshakeFavorite = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"set_favorite"'),
+    5000,
+  )
+  const handshakeFavorite = JSON.parse(receivedHandshakeFavorite.entry.message)
+  check('连接后推送当前收藏状态（false）', handshakeFavorite.payload.data.is_favorite === false, JSON.stringify(handshakeFavorite.payload.data))
 
   const receivedMusicData = await stub.waitMessage(
     entry => entry.kind === 'main' && entry.message.includes('"MusicData"'),
@@ -458,11 +537,14 @@ async function main() {
   const modeCall = calls.find(call => call.type === 'control' && call.action === 'mode')
   check("set_play_mode random → control('mode', {value: 2})", modeCall.args.value === 2, JSON.stringify(modeCall.args))
 
+  const sinceFavoriteConfirm = stub.received.length
   mainConn.sendCommand('set_favorite', { is_favorite: true, id: '123' })
   await waitFor("control('favorite') 被调用", 3000, () => calls.find(call => call.type === 'control' && call.action === 'favorite'))
+  // since 跳过握手期的 set_favorite 帧，只匹配本次命令触发的确认回发
   const favoriteConfirm = await stub.waitMessage(
     entry => entry.kind === 'main' && entry.message.includes('"set_favorite"'),
     5000,
+    sinceFavoriteConfirm,
   )
   const favoriteMessage = JSON.parse(favoriteConfirm.entry.message)
   check('收藏翻转后回发 set_favorite is_favorite=true', favoriteMessage.payload.data.is_favorite === true, favoriteMessage.payload.data)
@@ -527,6 +609,74 @@ async function main() {
     8000,
   )
   check('歌词变更触发 MusicData 重发', Boolean(musicDataUpdated))
+
+  console.log('\n[场景 5b] 岛端 request_track_lyrics 命令兼容')
+  const sinceTrackLyrics = stub.received.length
+  mainConn.sendCommand('request_track_lyrics')
+  const trackLyricsResend = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"MusicData"'),
+    5000,
+    sinceTrackLyrics,
+  )
+  check('request_track_lyrics 触发 MusicData 重发', Boolean(trackLyricsResend))
+
+  console.log('\n[场景 5c] 应用侧收藏变化上报')
+  // 场景 2 已把 fixture.favorite 翻为 true 且基线已同步；这里从应用侧翻回 false
+  const sinceFavWatch = stub.received.length
+  fixture.favorite = false
+  ctx.__test.fireStateWatch()
+  const favWatch = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"set_favorite"') && entry.message.includes('"is_favorite":false'),
+    5000,
+    sinceFavWatch,
+  )
+  check('应用内取消收藏上报 set_favorite(false)', Boolean(favWatch))
+
+  console.log('\n[场景 5d] 声明大单消息上限后大封面整包送达（不降级）')
+  // 780KB 原始字节 → base64 ≈ 1.02MiB：旧宿主 1MiB 硬限下必然降级；
+  // 主连接声明 8MiB 上限后应整包送达，封面与逐字歌词同时到位（issue #66 适配）
+  fixture.coverBytes = new Uint8Array(780 * 1024).fill(89)
+  fixture.track = { id: '777', hash: 'hhh777', songId: '777', title: '大封面歌', artist: '歌手X', cover: 'https://example.test/big.jpg' }
+  fixture.cover = 'https://example.test/big.jpg'
+  ctx.__test.firePlayerEvent('trackchange')
+  const fullSince = stub.received.length
+  const fullPush = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('大封面歌'),
+    8000,
+    fullSince,
+  )
+  const fullData = JSON.parse(fullPush.entry.message)
+  check('大封面 MusicData 整包送达（含封面）', fullData.payload.Metadata.cover_base64.length > 0 && fullData.payload.Metadata.title === '大封面歌', JSON.stringify(fullData.payload.Metadata).slice(0, 120))
+  check('整包歌词仍在', fullData.payload.lyrics.length === 1, String(fullData.payload.lyrics.length))
+
+  console.log('\n[场景 5e] 旧宿主形态：探测回退后大封面仍降级兜底')
+  // 切到旧宿主形态（未知选项 InvalidArgument）：wsClient 探测失败自动回退宿主默认 1MiB，
+  // 销毁主连接等待 5s 自动重连，握手 MusicData 应降级为无封面（与 v1.2.0 行为一致）
+  fixture.wsLimitsSupport = false
+  fixture.coverBytes = new Uint8Array(780 * 1024).fill(89)
+  fixture.track = { id: '888', hash: 'hhh888', songId: '888', title: '旧宿主歌', artist: '歌手Y', cover: 'https://example.test/big.jpg' }
+  fixture.cover = 'https://example.test/big.jpg'
+  const totalBeforeLegacy = stub.totalMainConnections
+  stub.mainConnections[stub.mainConnections.length - 1].socket.destroy()
+  let legacyConn = null
+  try {
+    legacyConn = await stub.waitMainConnection(12000, totalBeforeLegacy)
+  } catch { }
+  check('旧宿主形态下探测回退重连成功', Boolean(legacyConn))
+  // 后续场景的命令要发到重连后的新连接上
+  if (legacyConn) mainConn = legacyConn
+  let legacyPush = null
+  try {
+    legacyPush = await stub.waitMessage(
+      entry => entry.kind === 'main' && entry.message.includes('旧宿主歌'),
+      8000,
+    )
+  } catch { }
+  const legacyData = legacyPush ? JSON.parse(legacyPush.entry.message) : null
+  check('旧宿主大封面降级为无封面', legacyData && legacyData.payload.Metadata.cover_base64 === '' && legacyData.payload.Metadata.title === '旧宿主歌', legacyPush ? JSON.stringify(legacyData.payload.Metadata).slice(0, 120) : '未收到 MusicData')
+  check('降级后歌词仍在', legacyData && legacyData.payload.lyrics.length === 1, legacyData ? String(legacyData.payload.lyrics.length) : '未收到 MusicData')
+  fixture.coverBytes = null
+  fixture.cover = 'https://example.test/cover.jpg'
 
   console.log('\n[场景 6] /seek 高频进度同步')
   mainConn.sendCommand('start_seek_sync', { interval: 50 })

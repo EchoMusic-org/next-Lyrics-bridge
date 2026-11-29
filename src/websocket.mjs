@@ -13,9 +13,11 @@ import {
   SEEK_MARK_CLEAR_DELAY_MS,
   SEEK_PATH,
   TOAST_DURATION_MS,
+  WS_DECLARED_BUFFERED_BYTES,
+  WS_DECLARED_MESSAGE_BYTES,
 } from './constants.mjs'
 import { readConfig } from './config.mjs'
-import { handleSetFavorite } from './favorite.mjs'
+import { handleSetFavorite, sendFavoriteState } from './favorite.mjs'
 import { sendMusicData } from './musicdata.mjs'
 import { handleSetPlayMode, sendPlayModeState } from './playmode.mjs'
 import { refreshLatestSnapshot } from './snapshot.mjs'
@@ -241,6 +243,9 @@ export function handleMessage(state, ctx, data) {
 
     switch (action) {
       case 'request_MusicData':
+      // WinIsland 实际下发的是 request_track_lyrics（连接建立与歌词重试时），
+      // 与文档中的 request_MusicData 语义相同：立即重发当前 MusicData
+      case 'request_track_lyrics':
         void sendMusicData(state, ctx, { force: true, reason: 'request' })
         break
       case 'show_notification':
@@ -352,14 +357,21 @@ export async function connect(state, ctx) {
   }
 
   try {
-    const socket = new WebSocketClient(ctx, serverUrl)
+    // 主连接声明大单消息上限（旧宿主由 wsClient 探测回退），MusicData 整包（封面+逐字歌词）可送达；
+    // /seek 高频连接消息极小，不声明，沿用宿主默认 1MiB
+    const socket = new WebSocketClient(ctx, serverUrl, {
+      maxMessageBytes: WS_DECLARED_MESSAGE_BYTES,
+      maxBufferedBytes: WS_DECLARED_BUFFERED_BYTES,
+    })
     state.ws = socket
 
     socket.onopen = () => {
       state.connecting = false
       void ctx.toast.success('已连接到 EchoMusic-Lyrics-WinIsland')
 
-      // 连接后的握手推送：音量/播放模式 → MusicData → subscribe → ping
+      // 连接后的握手推送：音量/播放模式/收藏 → MusicData → subscribe → ping
+      // 收藏必须在此初始化基线：handleStateWatch 的差分依赖 lastSentFavoriteStateKey，
+      // 若握手不发，应用内收藏变化将因基线为空而永远不上报
       void Promise.resolve().then(async () => {
         if (state.disposed || !isWsOpen(state)) return
         sendVolumeState(state, ctx, { force: true })
@@ -367,6 +379,9 @@ export async function connect(state, ctx) {
 
         await refreshLatestSnapshot(state, ctx)
         if (state.disposed || !isWsOpen(state)) return
+
+        // 岛端音量上限是会话级状态，重连后需强制重新同步收藏与音量
+        sendFavoriteState(state, state.latestSnapshot?.favorite === true, { force: true })
 
         await sendMusicData(state, ctx, { force: true, reason: 'connect' })
         subscribe(state)
