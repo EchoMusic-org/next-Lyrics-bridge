@@ -17,9 +17,9 @@ EchoMusicNext 的灵动岛歌词桥接插件：把播放器中的歌词与播放
 
 | 项目 | 说明 |
 | --- | --- |
-| 插件体系 | `.echomod` 包 + `activate(ctx)/deactivate` 入口，能力声明 `process / tcp / unrestrictedNetwork` |
-| WebSocket | Next 插件 SDK 无 WS 客户端，本插件基于 `ctx.net.tcp` 实现 RFC6455 极简客户端（[src/wsClient.mjs](src/wsClient.mjs)），服务端角色不变（WinIsland 仍是 `ws://127.0.0.1:17195` 的服务端） |
-| 音量刻度 | Next 宿主音量 0..150（含增益），协议音量 0..100，按线性比例（÷1.5 / ×1.5）往返映射 |
+| 插件体系 | `.echomod` 包 + `activate(ctx)/deactivate` 入口，能力声明 `process / webSocket / unrestrictedNetwork` |
+| WebSocket | 走宿主 SDK 的出站 WebSocket 通道 `ctx.net.webSocket.connect`（宿主 0.1.10+，独立授权；[src/wsClient.mjs](src/wsClient.mjs) 仅做浏览器风格接口适配），服务端角色不变（WinIsland 仍是 `ws://127.0.0.1:17195` 的服务端） |
+| 音量刻度 | Next 宿主音量 0..150（含增益）真实值直传，协议音量 0..300；连接与音量变化时通过 `set_volume` 的 `volume_max=150` 主动上报本端上限 |
 | `upload_music_file` | v1 暂不实现：Next 插件 SDK 拿不到当前曲目的可播 URL 或本地文件路径；收到该命令时静默忽略 |
 | `show_main_window` | Next 宿主无主窗口唤起接口，按协议语义回发命令由服务端拉起外部软件窗口 |
 | 歌词逐字翻译 | 宿主只提供整行翻译/音译字符串，无逐字翻译数据，协议中的 `translated_characters` / `romanized_characters` 字段省略 |
@@ -29,7 +29,8 @@ EchoMusicNext 的灵动岛歌词桥接插件：把播放器中的歌词与播放
 1. 从本仓库的 Release 下载 `next-lyrics-bridge.echomod`
 2. EchoMusicNext → 插件管理 → 安装插件，选择下载的 `.echomod` 文件
 3. Windows 上首次启动辅助进程会弹出授权确认（按 exe 内容 SHA-256 记忆授权）
-4. 在插件设置中确认服务端地址（默认 `ws://127.0.0.1:17195`）
+4. 首次连接服务端会弹出"连接远端 WebSocket 服务"授权确认（宿主记忆授权，可在插件管理中撤销）
+5. 在插件设置中确认服务端地址（默认 `ws://127.0.0.1:17195`）
 
 非 Windows 平台：插件可作为纯客户端连接外部服务端（不会自动拉起辅助进程），与旧版行为一致。
 
@@ -45,7 +46,7 @@ node tools/stub-server.mjs 17195   # 独立运行协议桩，配合宿主联调
 
 - 打包脚本 `scripts/pack.mjs` 为零依赖的确定性 ZIP（固定时间戳 + SHA-256 输出）
 - 本机想打出含 exe 的完整包：`node scripts/pack.mjs --exe <WinIsland.exe 路径>`
-- 自测不依赖 EchoMusicNext 宿主：`tools/sdk-shim-hook.mjs` 把虚拟模块 `echo:plugin-sdk` 映射为同语义替身，`ctx.net.tcp` Mock 包装真实 socket，与协议桩全流程互测
+- 自测不依赖 EchoMusicNext 宿主：`tools/sdk-shim-hook.mjs` 把虚拟模块 `echo:plugin-sdk` 映射为同语义替身，`ctx.net.webSocket.connect` Mock 包装 Node 内置 WebSocket，与协议桩全流程互测
 
 ## 发布
 

@@ -163,7 +163,7 @@ async function startSeekSync(state, ctx, data) {
   }
 
   try {
-    const socket = new WebSocketClient(ctx, seekUrl, { timerPrefix: 'bridge-seek' })
+    const socket = new WebSocketClient(ctx, seekUrl)
     state.seekWs = socket
 
     socket.onopen = () => {
@@ -352,7 +352,7 @@ export async function connect(state, ctx) {
   }
 
   try {
-    const socket = new WebSocketClient(ctx, serverUrl, { timerPrefix: 'bridge-main' })
+    const socket = new WebSocketClient(ctx, serverUrl)
     state.ws = socket
 
     socket.onopen = () => {

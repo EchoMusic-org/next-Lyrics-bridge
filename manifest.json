@@ -4,7 +4,7 @@
   "kind": "qml-js",
   "id": "next-lyrics-bridge",
   "name": "灵动岛歌词",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "将 EchoMusicNext 的歌词与播放状态推送到 EchoMusic-Lyrics-WinIsland（Windows 灵动岛歌词），并接收其播放控制指令",
   "author": "xiaotian2333",
   "entry": "main.mjs",
@@ -13,7 +13,7 @@
   ],
   "capabilities": [
     "process",
-    "tcp",
+    "webSocket",
     "unrestrictedNetwork"
   ],
   "requires": {
@@ -22,7 +22,7 @@
     "features": [
       "lifecycle",
       "process.launch",
-      "net.tcp",
+      "net.webSocket.client",
       "net.request",
       "playback.controls"
     ]

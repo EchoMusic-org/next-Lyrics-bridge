@@ -12,7 +12,6 @@
 //
 // 用法：node tools/selftest.mjs
 import { register } from 'node:module'
-import net from 'node:net'
 
 register('./sdk-shim-hook.mjs', import.meta.url)
 
@@ -90,70 +89,66 @@ function fakeLease() {
   return { dispose() { } }
 }
 
-// —— ctx.net.tcp 的 Mock：包装真实 Node socket，语义与宿主一致 ——
-class TcpMockConnection {
-  constructor(socket) {
-    this.socket = socket
-    this._queue = []
-    this._pendingReads = []
-    this._eof = false
-    this._closed = false
-    socket.on('data', chunk => {
-      const bytes = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength)
-      const pending = this._pendingReads.shift()
-      if (pending) pending.resolve(bytes)
-      else this._queue.push(bytes)
+// —— ctx.net.webSocket 的 Mock：包装 Node 内置 WebSocket，语义与宿主一致 ——
+// 宿主连接对象契约：readyState（1=open 2=closing 3=closed）、message/closed/error 信号
+// （文本为字符串、二进制为 ArrayBuffer）、sendText/close 方法；握手失败时
+// connect Operation 直接失败。协议级 ping/pong 由宿主 QWebSocket 自动应答，Mock 同样无需处理。
+class WebSocketMockConnection {
+  constructor(ws) {
+    this._ws = ws
+    this.readyState = 1
+    this._listeners = { message: [], error: [], closed: [] }
+    ws.binaryType = 'arraybuffer'
+    ws.addEventListener('message', event => {
+      this._emit('message', event.data, typeof event.data !== 'string')
     })
-    socket.on('end', () => {
-      this._eof = true
-      const pending = this._pendingReads.shift()
-      if (pending) pending.resolve(null)
+    ws.addEventListener('error', () => {
+      // 宿主在连接打开后遇到传输错误会先发 error 再发 closed
+      this._emit('error', 'WebSocket 连接错误')
     })
-    socket.on('error', error => {
-      for (const pending of this._pendingReads.splice(0)) pending.reject('NetworkError', String(error))
-    })
-    socket.on('close', () => {
-      this._closed = true
-      for (const pending of this._pendingReads.splice(0)) {
-        if (this._eof) pending.resolve(null)
-        else pending.reject('ConnectionClosed', 'TCP connection closed')
-      }
+    ws.addEventListener('close', event => {
+      this.readyState = 3
+      this._emit('closed', event.code ?? 1006, event.reason ?? '')
     })
   }
 
-  read() {
+  _emit(kind, ...args) {
+    for (const listener of [...this._listeners[kind]]) {
+      try { listener(...args) } catch (error) { console.error('[mock] 信号回调异常', error) }
+    }
+  }
+
+  // 与宿主 QObject 信号一致的订阅接口
+  _signal(kind) {
+    return {
+      connect: fn => this._listeners[kind].push(fn),
+      disconnect: fn => { this._listeners[kind] = this._listeners[kind].filter(x => x !== fn) },
+    }
+  }
+
+  get message() { return this._signal('message') }
+  get error() { return this._signal('error') }
+  get closed() { return this._signal('closed') }
+
+  sendText(text) {
     const op = new DeferredOp()
-    if (this._queue.length) {
-      op.resolve(this._queue.shift())
+    if (this.readyState !== 1 || this._ws.readyState !== 1) {
+      op.reject('ConnectionClosed', 'WebSocket is not open')
       return op
     }
-    if (this._closed) {
-      op.reject('ConnectionClosed', 'TCP connection is closed')
-      return op
+    try {
+      this._ws.send(String(text))
+      op.resolve(String(text).length)
+    } catch (error) {
+      op.reject('NetworkError', String(error))
     }
-    if (this._eof) {
-      op.resolve(null)
-      return op
-    }
-    this._pendingReads.push(op)
     return op
   }
 
-  write(bytes) {
-    const op = new DeferredOp()
-    if (this._closed) {
-      op.reject('ConnectionClosed', 'TCP connection is closed')
-      return op
-    }
-    this.socket.write(Buffer.from(new Uint8Array(bytes)), () => op.resolve(null))
-    return op
-  }
-
-  close() {
-    if (this._closed) return
-    this._closed = true
-    for (const pending of this._pendingReads.splice(0)) pending.reject('ConnectionClosed', 'closed by client')
-    this.socket.destroy()
+  close(code = 1000, reason = '') {
+    if (this.readyState >= 2) return
+    this.readyState = 2
+    try { this._ws.close(Number(code) || 1000, String(reason || '')) } catch { }
   }
 }
 
@@ -222,13 +217,31 @@ function createMockContext(options) {
         new Uint8Array(buffer).set(bytes)
         return immediateOp(buffer)
       },
-      tcp: {
-        connect: opts => {
+      // 出站 WebSocket Mock：与宿主一致，connectTimeoutMs 内未完成握手视为超时
+      webSocket: {
+        connect: (url, options = {}) => {
           const op = new DeferredOp()
-          const socket = net.connect(opts.port, opts.host)
-          socket.on('connect', () => op.resolve(new TcpMockConnection(socket)))
-          socket.on('error', error => {
-            if (op.state === 0) op.reject('NetworkError', String(error))
+          let ws
+          try {
+            ws = new WebSocket(String(url))
+          } catch (error) {
+            op.reject('InvalidArgument', String(error))
+            return op
+          }
+          const timeout = setTimeout(() => {
+            if (op.state === 0) {
+              try { ws.close() } catch { }
+              op.reject('Timeout', 'WebSocket operation timed out')
+            }
+          }, options.connectTimeoutMs || 10000)
+          ws.addEventListener('open', () => {
+            clearTimeout(timeout)
+            if (op.state === 0) op.resolve(new WebSocketMockConnection(ws))
+            else { try { ws.close() } catch { } }
+          })
+          ws.addEventListener('error', () => {
+            clearTimeout(timeout)
+            if (op.state === 0) op.reject('NetworkError', 'WebSocket handshake failed')
           })
           return op
         },
@@ -333,7 +346,7 @@ function createFixture() {
     durationMs: 240000,
     playing: true,
     favorite: false,
-    volume: 75, // 协议音量 50
+    volume: 75, // 宿主音量直传，连接时同时上报 volume_max 150
     playMode: 0, // ListLoop → 'list'
     trackRevision: 1,
     lyricLines: [
@@ -393,7 +406,7 @@ async function main() {
     5000,
   )
   const volumeMessage = JSON.parse(receivedVolume.entry.message)
-  check('连接后推送当前音量（75→协议 50）', volumeMessage.payload.data.volume === 50, JSON.stringify(volumeMessage.payload.data))
+  check('连接后推送当前音量与本端上限（75 直传，volume_max=150）', volumeMessage.payload.data.volume === 75 && volumeMessage.payload.data.volume_max === 150, JSON.stringify(volumeMessage.payload.data))
 
   const receivedPlayMode = await stub.waitMessage(
     entry => entry.kind === 'main' && entry.message.includes('"set_play_mode"'),
@@ -438,7 +451,7 @@ async function main() {
   mainConn.sendCommand('set_volume', { volume: 80 })
   await waitFor('player.setVolume 被调用', 3000, () => calls.find(call => call.type === 'setVolume'))
   const volumeCall = calls.find(call => call.type === 'setVolume')
-  check('set_volume 80 → setVolume(120)（0..100→0..150 映射）', volumeCall.value === 120, String(volumeCall.value))
+  check('set_volume 80 → setVolume(80)（真实值直传）', volumeCall.value === 80, String(volumeCall.value))
 
   mainConn.sendCommand('set_play_mode', { mode: 'random' })
   await waitFor("control('mode') 被调用", 3000, () => calls.find(call => call.type === 'control' && call.action === 'mode'))

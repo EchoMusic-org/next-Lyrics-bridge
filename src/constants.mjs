@@ -19,9 +19,10 @@ export const PLUGIN_VERSION = '1.0.0'
 export const PLUGIN_AUTHOR = 'xiaotian2333'
 
 // 宿主侧限制与差异
-// Next 音量为 0..150（含增益），协议音量为 0..100，按线性比例往返映射
+// Next 音量为 0..150（含增益）；协议音量为 0..300（WinIsland 绝对上限），
+// 本端上限随 set_volume 的 volume_max 字段主动上报，音量值不再做缩放映射
 export const NEXT_VOLUME_MAX = 150
-export const PROTOCOL_VOLUME_MAX = 100
+export const PROTOCOL_VOLUME_MAX = 300
 
 // 包内辅助进程路径（仅 Windows 构建存在）
 export const PROCESS_EXECUTABLE = 'bin/EchoMusic-Lyrics-WinIsland.exe'
