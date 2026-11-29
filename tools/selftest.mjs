@@ -9,7 +9,6 @@
 //   5b. 岛端 request_track_lyrics 命令兼容（触发 MusicData 重发）
 //   5c. 应用侧收藏变化 → set_favorite 上报（握手初始化差分基线）
 //   5d. 声明大单消息上限后，大封面 MusicData 不降级整包送达
-//   5e. 旧宿主形态（未知选项 InvalidArgument）→ 探测回退 + 大封面降级兜底
 //   6. /seek 高频同步连接开启/更新/关闭
 //   7. 断线自动重连 + 设置保存重连
 //   8. deactivate 禁用通知
@@ -250,8 +249,8 @@ function createMockContext(options) {
         })
       },
       // 出站 WebSocket Mock：与宿主一致，connectTimeoutMs 内未完成握手视为超时；
-      // 选项白名单与字节上限校验忠实 EchoPluginWebSocketClient/PluginWebSocketLimits，
-      // fixture.wsLimitsSupport=false 时未知上限选项按旧宿主拒绝（发生在授权之前）
+      // 选项白名单与字节上限校验忠实 EchoPluginWebSocketClient/PluginWebSocketLimits
+      // （未知选项在授权前 InvalidArgument 快速失败）
       webSocket: {
         connect: (url, options = {}) => {
           const op = new DeferredOp()
@@ -263,10 +262,6 @@ function createMockContext(options) {
           }
           let messageBytes = WS_HOST_DEFAULT_MESSAGE_BYTES
           if (options.maxMessageBytes !== undefined) {
-            if (!fixture.wsLimitsSupport) {
-              op.reject('InvalidArgument', 'Invalid outbound WebSocket options')
-              return op
-            }
             const value = Number(options.maxMessageBytes)
             if (!Number.isSafeInteger(value) || value < 1) {
               op.reject('InvalidArgument', 'maxMessageBytes must be a positive safe integer')
@@ -276,10 +271,6 @@ function createMockContext(options) {
           }
           let bufferedBytes = Math.max(WS_HOST_DEFAULT_BUFFERED_BYTES, messageBytes)
           if (options.maxBufferedBytes !== undefined) {
-            if (!fixture.wsLimitsSupport) {
-              op.reject('InvalidArgument', 'Invalid outbound WebSocket options')
-              return op
-            }
             const value = Number(options.maxBufferedBytes)
             if (!Number.isSafeInteger(value) || value < 1 || value < messageBytes) {
               op.reject('InvalidArgument', 'maxBufferedBytes must hold at least one message')
@@ -416,9 +407,6 @@ function createFixture() {
     playMode: 0, // ListLoop → 'list'
     // 封面下载 Mock 字节（null = 3 字节 "IMG"）；大封面场景注入超限字节
     coverBytes: null,
-    // 宿主是否支持 connect 选项 maxMessageBytes/maxBufferedBytes（宿主 f8bd6a1 起）；
-    // false 模拟旧宿主形态（未知选项 InvalidArgument，场景 5e 用）
-    wsLimitsSupport: true,
     trackRevision: 1,
     lyricLines: [
       {
@@ -469,8 +457,7 @@ async function main() {
   console.log('\n[场景 1] 激活插件并验证连接初始化推送')
   await bridge.activate(ctx)
 
-  // 场景 5e 会销毁主连接并重连，后续场景沿用最新连接发命令，故用 let 保存引用
-  let mainConn = await stub.waitMainConnection(5000, firstMainSince)
+  const mainConn = await stub.waitMainConnection(5000, firstMainSince)
   check('主连接已建立', Boolean(mainConn))
 
   const receivedVolume = await stub.waitMessage(
@@ -648,33 +635,6 @@ async function main() {
   const fullData = JSON.parse(fullPush.entry.message)
   check('大封面 MusicData 整包送达（含封面）', fullData.payload.Metadata.cover_base64.length > 0 && fullData.payload.Metadata.title === '大封面歌', JSON.stringify(fullData.payload.Metadata).slice(0, 120))
   check('整包歌词仍在', fullData.payload.lyrics.length === 1, String(fullData.payload.lyrics.length))
-
-  console.log('\n[场景 5e] 旧宿主形态：探测回退后大封面仍降级兜底')
-  // 切到旧宿主形态（未知选项 InvalidArgument）：wsClient 探测失败自动回退宿主默认 1MiB，
-  // 销毁主连接等待 5s 自动重连，握手 MusicData 应降级为无封面（与 v1.2.0 行为一致）
-  fixture.wsLimitsSupport = false
-  fixture.coverBytes = new Uint8Array(780 * 1024).fill(89)
-  fixture.track = { id: '888', hash: 'hhh888', songId: '888', title: '旧宿主歌', artist: '歌手Y', cover: 'https://example.test/big.jpg' }
-  fixture.cover = 'https://example.test/big.jpg'
-  const totalBeforeLegacy = stub.totalMainConnections
-  stub.mainConnections[stub.mainConnections.length - 1].socket.destroy()
-  let legacyConn = null
-  try {
-    legacyConn = await stub.waitMainConnection(12000, totalBeforeLegacy)
-  } catch { }
-  check('旧宿主形态下探测回退重连成功', Boolean(legacyConn))
-  // 后续场景的命令要发到重连后的新连接上
-  if (legacyConn) mainConn = legacyConn
-  let legacyPush = null
-  try {
-    legacyPush = await stub.waitMessage(
-      entry => entry.kind === 'main' && entry.message.includes('旧宿主歌'),
-      8000,
-    )
-  } catch { }
-  const legacyData = legacyPush ? JSON.parse(legacyPush.entry.message) : null
-  check('旧宿主大封面降级为无封面', legacyData && legacyData.payload.Metadata.cover_base64 === '' && legacyData.payload.Metadata.title === '旧宿主歌', legacyPush ? JSON.stringify(legacyData.payload.Metadata).slice(0, 120) : '未收到 MusicData')
-  check('降级后歌词仍在', legacyData && legacyData.payload.lyrics.length === 1, legacyData ? String(legacyData.payload.lyrics.length) : '未收到 MusicData')
   fixture.coverBytes = null
   fixture.cover = 'https://example.test/cover.jpg'
 

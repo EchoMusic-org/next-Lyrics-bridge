@@ -357,7 +357,7 @@ export async function connect(state, ctx) {
   }
 
   try {
-    // 主连接声明大单消息上限（旧宿主由 wsClient 探测回退），MusicData 整包（封面+逐字歌词）可送达；
+    // 主连接声明大单消息上限，MusicData 整包（封面+逐字歌词）可送达；
     // /seek 高频连接消息极小，不声明，沿用宿主默认 1MiB
     const socket = new WebSocketClient(ctx, serverUrl, {
       maxMessageBytes: WS_DECLARED_MESSAGE_BYTES,

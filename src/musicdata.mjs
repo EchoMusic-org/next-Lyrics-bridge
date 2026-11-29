@@ -8,7 +8,7 @@ import { toText } from './utils.mjs'
 import { isWsOpen, send } from './websocket.mjs'
 
 // 发送前按 UTF-8 估算长度做降级判定：生效上限取 state.ws.messageBytesLimit
-// （wsClient 构造时即为宿主默认 1MiB，声明成功后更新为声明值），默认就是生效上限，
+// （声明 8MiB 的主连接为声明值，/seek 等未声明连接为宿主默认 1MiB），
 // 上限 × MUSICDATA_SAFE_RATIO 留出帧与转义余量；超限时降级为无封面重发——
 // 标题/歌手/歌词优先，封面可牺牲
 export const MUSICDATA_SAFE_RATIO = 0.9
@@ -57,8 +57,8 @@ export function getMusicDataKey(state, snapshot) {
   return `${trackKey}:${Number(lyric.revision) || 0}:${lineCount}:${snapshot?.favorite === true ? 'fav' : 'normal'}:${getPlayModeString(state)}`
 }
 
-// 生效单消息上限对应的安全阈值：wsClient 构造即有默认值（宿主默认 1MiB），
-// 声明成功后为声明值——默认就是生效上限，直接按比例留余量
+// 生效单消息上限对应的安全阈值：wsClient 构造时写入声明值或宿主默认 1MiB，
+// 写入值即生效上限，直接按比例留余量
 function getSafeBytesLimit(state) {
   return Math.floor(Number(state.ws.messageBytesLimit) * MUSICDATA_SAFE_RATIO)
 }
