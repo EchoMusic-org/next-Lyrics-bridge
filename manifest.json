@@ -4,8 +4,8 @@
   "kind": "qml-js",
   "id": "next-lyrics-bridge",
   "name": "灵动岛歌词",
-  "version": "1.0.2",
-  "description": "将 EchoMusicNext 的歌词与播放状态推送到 EchoMusic-Lyrics-WinIsland（Windows 灵动岛歌词），并接收其播放控制指令",
+  "version": "1.0.3",
+  "description": "就是个灵动岛",
   "author": "xiaotian2333",
   "entry": "main.mjs",
   "contexts": [
