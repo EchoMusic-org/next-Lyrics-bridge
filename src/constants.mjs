@@ -15,7 +15,7 @@ export const RECONNECT_DELAY_MS = 5000
 
 // 插件身份（软件信息命令回复用，与 manifest.json 保持一致）
 export const PLUGIN_NAME = '灵动岛歌词'
-export const PLUGIN_VERSION = '1.3.0'
+export const PLUGIN_VERSION = '1.3.1'
 export const PLUGIN_AUTHOR = 'xiaotian2333'
 
 // 宿主出站 WS 单消息字节上限

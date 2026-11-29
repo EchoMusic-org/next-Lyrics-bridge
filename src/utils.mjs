@@ -57,21 +57,29 @@ export function toBytes(value) {
   return null
 }
 
-// 字节转 base64：QML V4 与 Node 都提供 btoa（Qt.btoa 兜底），分块拼接避免栈溢出
+// Base64 字母表（RFC 4648 标准）
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+// 字节转 base64：纯 JS 实现，不依赖宿主 btoa——
+// Qt 6.11+ 的 Qt.btoa(string) 会先对输入做 UTF-8 转换再编码（弃用警告明确注明
+// "output differs from the common Web API"，官方文档亦写明 UTF-8 conversion），
+// 字节数值 ≥0x80 的二进制串（JPEG/PNG 数据必然存在）会被改写导致封面损坏；
+// QML 环境无独立 btoa 全局，插件此前实际走的正是该损坏路径。Node 自测环境的
+// btoa 是 Web 语义，mock 自测无法暴露此差异（2026-11-30 于 SDK 6.12.1 实测复现）
 export function bytesToBase64(value) {
   const bytes = toBytes(value)
   if (!bytes || bytes.length === 0) return ''
 
-  const chunkSize = 0x8000
-  let binary = ''
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    const chunk = bytes.subarray(index, index + chunkSize)
-    binary += String.fromCharCode(...chunk)
+  const groups = new Array(Math.ceil(bytes.length / 3))
+  let group = 0
+  for (let index = 0; index < bytes.length; index += 3) {
+    const b0 = bytes[index]
+    const b1 = index + 1 < bytes.length ? bytes[index + 1] : -1
+    const b2 = index + 2 < bytes.length ? bytes[index + 2] : -1
+    groups[group++] = BASE64_ALPHABET[b0 >> 2]
+      + BASE64_ALPHABET[((b0 & 3) << 4) | (b1 < 0 ? 0 : b1 >> 4)]
+      + (b1 < 0 ? '=' : BASE64_ALPHABET[((b1 & 15) << 2) | (b2 < 0 ? 0 : b2 >> 6)])
+      + (b2 < 0 ? '=' : BASE64_ALPHABET[b2 & 63])
   }
-
-  const encode = typeof btoa === 'function'
-    ? btoa
-    : typeof Qt !== 'undefined' && typeof Qt.btoa === 'function' ? Qt.btoa : null
-  if (!encode) return ''
-  return encode(binary)
+  return groups.join('')
 }

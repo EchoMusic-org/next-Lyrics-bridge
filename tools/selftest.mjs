@@ -19,6 +19,10 @@ import { register } from 'node:module'
 register('./sdk-shim-hook.mjs', import.meta.url)
 
 // —— 测试基础设施 ——
+// JPEG 文件头字节（SOI + APP0 标记前缀）：base64 期望值为 /9j/4AAQ，
+// 用于回归 bytesToBase64 对非 ASCII 字节的精确编码
+const JPEG_HEADER_BYTES = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+
 const failures = []
 let checks = 0
 
@@ -235,9 +239,11 @@ function createMockContext(options) {
     },
     net: {
       // 封面下载 Mock：忠实宿主契约——arrayBuffer 响应返回 {url,status,statusText,headers,data}
-      // 信封（EchoPluginNetwork.cpp），字节在 data 字段；fixture.coverBytes 可注入大封面
+      // 信封（EchoPluginNetwork.cpp），字节在 data 字段；fixture.coverBytes 可注入大封面。
+      // 默认字节用 JPEG 文件头（全为 ≥0x80 的非 ASCII 字节）：回归 Qt.btoa(string) 的
+      // UTF-8 改写缺陷——ASCII 字节测不出该损坏路径（2026-11-30 根因）
       request: () => {
-        const bytes = fixture.coverBytes || new TextEncoder().encode('IMG')
+        const bytes = fixture.coverBytes || JPEG_HEADER_BYTES
         const buffer = new ArrayBuffer(bytes.length)
         new Uint8Array(buffer).set(bytes)
         return immediateOp({
@@ -488,7 +494,9 @@ async function main() {
   const musicData = JSON.parse(receivedMusicData.entry.message)
   check('MusicData.id 为曲目 id', musicData.payload.Metadata.id === '123', musicData.payload.Metadata.id)
   check('MusicData 标题/歌手', musicData.payload.Metadata.title === '歌名A' && JSON.stringify(musicData.payload.Metadata.artists) === JSON.stringify(['歌手A', '歌手B']))
-  check('MusicData 封面 base64（Mock 下载）', musicData.payload.Metadata.cover_base64 === 'SU1H', musicData.payload.Metadata.cover_base64)
+  // JPEG 头（FF D8 FF E0 00 10）→ /9j/4AAQ：字节 ≥0x80 若被宿主 Qt.btoa(string) 的
+  // UTF-8 转换改写，该值将不匹配（岛端魔数校验失败清空封面的根因回归断言）
+  check('MusicData 封面 base64（Mock 下载，非 ASCII 字节精确编码）', musicData.payload.Metadata.cover_base64 === '/9j/4AAQ', musicData.payload.Metadata.cover_base64)
   check('MusicData 歌词行数', musicData.payload.lyrics.length === 2, String(musicData.payload.lyrics.length))
   check('歌词行含逐字 characters', Array.isArray(musicData.payload.lyrics[0].characters) && musicData.payload.lyrics[0].characters.length === 3)
   check('逐字时间为绝对毫秒 {s,e,t}', musicData.payload.lyrics[0].characters[0].s === 1000 && musicData.payload.lyrics[0].characters[0].e === 2000 && musicData.payload.lyrics[0].characters[0].t === '第一')
