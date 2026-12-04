@@ -35,7 +35,7 @@
     "winisland"
   ],
   "distribution": {
-    "artifact": "https://github.com/EchoMusic-org/next-Lyrics-bridge/releases/download/v1.0.3/next-lyrics-bridge.echomod",
-    "sha256": "42753aee156617e73bdf10b2aa8886f2ba1a677276525a38c383d4546335ad18"
+    "artifact": "https://github.com/EchoMusic-org/next-Lyrics-bridge/releases/download/v1.0.4/next-lyrics-bridge.echomod",
+    "sha256": "569e07174729074ee0871cd4caaa523d2b658d988fc7252b056f880abdb68e63"
   }
 }
