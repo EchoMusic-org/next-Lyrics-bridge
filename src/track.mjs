@@ -88,3 +88,16 @@ export function getInterpolatedPositionMs(state) {
   }
   return snapshot?.positionMs || 0
 }
+
+// 记录一次进度采样，推导进度是否真实推进。
+// 宿主快照没有 isAdvancing：缓冲、引擎 seek 期间位置停住而 isPlaying 仍为 true，
+// 服务端若继续外推，恢复推进后必须把已经显示出去的进度退回来。
+export function noteProgressSample(state, positionMs, isPlaying) {
+  const advanced = positionMs !== state.lastPositionMs
+  state.lastIsAdvancing = isPlaying && advanced
+}
+
+// 播放进度是否真实推进：非播放态恒为 false
+export function isPlaybackAdvancing(state) {
+  return state.latestSnapshot?.isPlaying === true && state.lastIsAdvancing === true
+}

@@ -5,7 +5,7 @@ import { sendMusicData, getMusicDataKey } from './musicdata.mjs'
 import { sendFavoriteState } from './favorite.mjs'
 import { sendPlayModeState } from './playmode.mjs'
 import { sendVolumeState } from './volume.mjs'
-import { detectTrackDirection, getTrackIdentity, getTrackKey, getTrackProtocolId } from './track.mjs'
+import { detectTrackDirection, getTrackIdentity, getTrackKey, getTrackProtocolId, noteProgressSample } from './track.mjs'
 import { toText } from './utils.mjs'
 import { isWsOpen, sendPluginCommand } from './websocket.mjs'
 
@@ -142,6 +142,9 @@ function handleProgress(state, ctx, snapshot) {
     }
   }
 
+  // 推进判定：交给 track.mjs 采样记录，缓冲 / 引擎 seek 期间位置停住时
+  // 服务端据此暂停外推，避免恢复推进后进度回退
+  noteProgressSample(state, newPositionMs, isPlaying)
   state.lastPositionMs = newPositionMs
   state.lastPositionTimestamp = now
   if (state.lastIsPlaying !== isPlaying) state.lastIsPlaying = isPlaying
@@ -204,6 +207,8 @@ export async function initNowPlayingSubscription(state, ctx) {
     state.lastIsPlaying = state.latestSnapshot.isPlaying === true
     state.lastPositionMs = state.latestSnapshot.positionMs
     state.lastPositionTimestamp = Date.now()
+    // 初始化时无上一次采样可比：播放态假定推进，等首个时钟事件再判定
+    state.lastIsAdvancing = state.latestSnapshot.isPlaying === true
     state.watchTrackKey = state.latestSnapshot.trackKey
   }
 

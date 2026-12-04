@@ -34,6 +34,8 @@ export function createState() {
     lastIsPlaying: false,
     lastPositionMs: 0,
     lastPositionTimestamp: 0,
+    // 最近一次进度采样是否真实推进（宿主快照无 isAdvancing，由连续采样推导）
+    lastIsAdvancing: true,
     lastServerSeekTriggered: false,
     // 已启动的辅助进程（launch 结果：{ id, pid, ... }）
     helperProcesses: [],

@@ -685,6 +685,31 @@ async function main() {
   // 切歌后基线重置为 100ms，插值进度应大于 100 且持续增长
   check('position 回复含插值进度', positionData.payload.data.position_ms > 100, positionData.payload.data)
   check('position 回复含时长与播放状态', positionData.payload.data.duration_ms === 240000 && positionData.payload.data.is_playing === true)
+  // is_advancing：缓冲 / 引擎 seek 期间位置停住时，岛端应暂停外推
+  check('position 回复含推进标记', positionData.payload.data.is_advancing === true, positionData.payload.data)
+
+  // 位置与上一次采样相同 → 判定为未推进
+  ctx.__test.firePlayerEvent('clock')
+  const sinceAdvancingStop = stub.received.length
+  mainConn.sendCommand('get_playback_state')
+  const advancingStop = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"action":"position"'),
+    5000,
+    sinceAdvancingStop,
+  )
+  check('位置停住时 is_advancing=false', JSON.parse(advancingStop.entry.message).payload.data.is_advancing === false, advancingStop.entry.message)
+
+  // 位置重新前进 → 恢复推进
+  fixture.positionMs += 200
+  ctx.__test.firePlayerEvent('clock')
+  const sinceAdvancingResume = stub.received.length
+  mainConn.sendCommand('get_playback_state')
+  const advancingResume = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"action":"position"'),
+    5000,
+    sinceAdvancingResume,
+  )
+  check('恢复推进后 is_advancing=true', JSON.parse(advancingResume.entry.message).payload.data.is_advancing === true, advancingResume.entry.message)
 
   const getSettings = commands.get('bridge-get-settings')
   const settings = typeof getSettings === 'function' ? await getSettings({}) : null

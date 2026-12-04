@@ -23,7 +23,7 @@ import { handleSetPlayMode, sendPlayModeState } from './playmode.mjs'
 import { refreshLatestSnapshot } from './snapshot.mjs'
 import { nextSeq } from './state.mjs'
 import { cancelTimer, setTimer } from './timers.mjs'
-import { getInterpolatedPositionMs } from './track.mjs'
+import { getInterpolatedPositionMs, isPlaybackAdvancing } from './track.mjs'
 import { toSeekMs, toText } from './utils.mjs'
 import { handleSetVolume, sendVolumeState } from './volume.mjs'
 import { WS_CONNECTING, WS_OPEN, WebSocketClient } from './wsClient.mjs'
@@ -260,6 +260,8 @@ export function handleMessage(state, ctx, data) {
           position_ms: getInterpolatedPositionMs(state),
           duration_ms: Math.max(0, Number(snapshot?.durationMs) || 0),
           is_playing: snapshot?.isPlaying === true,
+          // 缓冲 / 引擎 seek 期间位置停住，服务端据此暂停外推
+          is_advancing: isPlaybackAdvancing(state),
         })
         break
       }
