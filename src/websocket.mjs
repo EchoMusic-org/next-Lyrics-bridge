@@ -17,6 +17,7 @@ import {
   WS_DECLARED_MESSAGE_BYTES,
 } from './constants.mjs'
 import { readConfig } from './config.mjs'
+import { loadClimaxMarker } from './climax.mjs'
 import { handleSetFavorite, sendFavoriteState } from './favorite.mjs'
 import { sendMusicData } from './musicdata.mjs'
 import { handleSetPlayMode, sendPlayModeState } from './playmode.mjs'
@@ -388,6 +389,9 @@ export async function connect(state, ctx) {
         await sendMusicData(state, ctx, { force: true, reason: 'connect' })
         subscribe(state)
         startPing(state, ctx)
+
+        // 首次连接与断线重连：补查当前曲目尚未取得的高潮标记
+        void loadClimaxMarker(state, ctx)
       })
     }
 

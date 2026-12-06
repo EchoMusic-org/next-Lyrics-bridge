@@ -81,6 +81,8 @@ function disposeBridge(state, ctx) {
   state.lastLyricLinesRef = null
   state.lastTrackKey = ''
   state.lastTrackIdentity = null
+  state.climax = null
+  state.climaxSyncedKey = ''
   state.lastSentMusicDataKey = ''
   state.lastSentFavoriteStateKey = ''
   state.lastSentVolumeKey = ''

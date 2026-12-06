@@ -1,4 +1,5 @@
 // MusicData 消息组装与去重发送
+import { getClimaxMarker, getClimaxMarkerKey } from './climax.mjs'
 import { getCoverBase64 } from './cover.mjs'
 import { buildLyrics } from './lyrics.mjs'
 import { nextSeq } from './state.mjs'
@@ -35,26 +36,31 @@ export async function buildMusicDataPayload(state, ctx, snapshot, options = {}) 
   const lyric = state.lyric || {}
   const lines = Array.isArray(lyric.lines) ? lyric.lines : []
 
+  const metadata = {
+    id: getTrackProtocolId(snapshot),
+    title: toText(snapshot?.title || track.title),
+    artist: artistText,
+    artists,
+    cover_base64: coverBase64,
+    is_favorite: snapshot?.favorite === true,
+    play_mode: getPlayModeString(state),
+  }
+  // 没有高潮标记时整个字段都不下发
+  const marker = getClimaxMarker(state, snapshot)
+  if (marker) metadata.Marker = marker
+
   return {
-    Metadata: {
-      id: getTrackProtocolId(snapshot),
-      title: toText(snapshot?.title || track.title),
-      artist: artistText,
-      artists,
-      cover_base64: coverBase64,
-      is_favorite: snapshot?.favorite === true,
-      play_mode: getPlayModeString(state),
-    },
+    Metadata: metadata,
     lyrics: buildLyrics(lines),
   }
 }
 
-// MusicData 去重键：曲目身份 + 歌词文档序号 + 行数 + 收藏 + 播放模式
+// MusicData 去重键：曲目身份 + 歌词文档序号 + 行数 + 收藏 + 播放模式 + 高潮标记
 export function getMusicDataKey(state, snapshot) {
   const trackKey = getTrackKey(snapshot)
   const lyric = state.lyric || {}
   const lineCount = Array.isArray(lyric.lines) ? lyric.lines.length : 0
-  return `${trackKey}:${Number(lyric.revision) || 0}:${lineCount}:${snapshot?.favorite === true ? 'fav' : 'normal'}:${getPlayModeString(state)}`
+  return `${trackKey}:${Number(lyric.revision) || 0}:${lineCount}:${snapshot?.favorite === true ? 'fav' : 'normal'}:${getPlayModeString(state)}:${getClimaxMarkerKey(state, snapshot)}`
 }
 
 // 生效单消息上限对应的安全阈值：wsClient 构造时写入声明值或宿主默认 1MiB，

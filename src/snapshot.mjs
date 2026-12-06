@@ -1,6 +1,7 @@
 // 播放状态订阅与差分：把宿主 player/lyrics 的快照流差分为协议事件
 // （切歌方向 / 播放暂停 / 非自然 seek / 歌词变更 / 收藏音量播放模式）
 import { SEEK_THRESHOLD_MS } from './constants.mjs'
+import { loadClimaxMarker, resetClimaxMarker, syncClimaxMarker } from './climax.mjs'
 import { sendMusicData, getMusicDataKey } from './musicdata.mjs'
 import { sendFavoriteState } from './favorite.mjs'
 import { sendPlayModeState } from './playmode.mjs'
@@ -78,6 +79,7 @@ export function handlePlayerEvent(state, ctx, event, raw) {
     default:
       break
   }
+  syncClimaxMarker(state, ctx)
 }
 
 // 切歌：重置差分基线，按队列索引判断方向后推送
@@ -99,6 +101,7 @@ function handleTrackChange(state, ctx, snapshot) {
   state.lastPositionTimestamp = Date.now()
   state.lastIsPlaying = snapshot.isPlaying
   state.watchTrackKey = newTrackKey
+  resetClimaxMarker(state)
 
   if (!isWsOpen(state)) return
 
@@ -106,7 +109,9 @@ function handleTrackChange(state, ctx, snapshot) {
     ? detectTrackDirection(ctx, previousIdentity, state.lastTrackIdentity)
     : 'next'
   sendPluginCommand(state, direction, { position_ms: snapshot.positionMs })
+  // 高潮数据异步查询：等本次 MusicData 发出后再查，到位后由 syncClimaxMarker 补发
   void sendMusicData(state, ctx, { force: true, expectedTrackKey: newTrackKey })
+    .then(() => loadClimaxMarker(state, ctx))
 }
 
 // 播放/暂停状态变化
@@ -150,7 +155,7 @@ function handleProgress(state, ctx, snapshot) {
   if (state.lastIsPlaying !== isPlaying) state.lastIsPlaying = isPlaying
 }
 
-// 宿主状态差分（onPlayerChanged）：同曲目收藏变化 / 音量 / 播放模式
+// 宿主状态差分（onPlayerChanged）：同曲目收藏变化 / 音量 / 播放模式 / 时长变化后的高潮标记
 export function handleStateWatch(state, ctx) {
   if (state.disposed) return
   const snapshot = readSnapshot(ctx)
@@ -171,6 +176,7 @@ export function handleStateWatch(state, ctx) {
 
   sendVolumeState(state, ctx)
   sendPlayModeState(state, ctx)
+  syncClimaxMarker(state, ctx)
 }
 
 // 歌词快照（ctx.lyrics.onSnapshot）：歌词保存在独立状态字段 state.lyric 上，

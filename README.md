@@ -17,12 +17,13 @@ EchoMusicNext 的灵动岛歌词桥接插件：把播放器中的歌词与播放
 
 | 项目 | 说明 |
 | --- | --- |
-| 插件体系 | `.echomod` 包 + `activate(ctx)/deactivate` 入口，能力声明 `process / webSocket / unrestrictedNetwork` |
+| 插件体系 | `.echomod` 包 + `activate(ctx)/deactivate` 入口，能力声明 `process / webSocket / unrestrictedNetwork / kugouApi` |
 | WebSocket | 走宿主 SDK 的出站 WebSocket 通道 `ctx.net.webSocket.connect`（宿主 0.1.10+，独立授权；[src/wsClient.mjs](src/wsClient.mjs) 仅做浏览器风格接口适配），服务端角色不变（WinIsland 仍是 `ws://127.0.0.1:17195` 的服务端） |
 | 音量刻度 | Next 宿主音量 0..150（含增益）真实值直传，协议音量 0..300；连接与音量变化时通过 `set_volume` 的 `volume_max=150` 主动上报本端上限 |
 | `upload_music_file` | v1 暂不实现：Next 插件 SDK 拿不到当前曲目的可播 URL 或本地文件路径；收到该命令时静默忽略 |
 | `show_main_window` | Next 宿主无主窗口唤起接口，按协议语义回发命令由服务端拉起外部软件窗口 |
 | 歌词逐字翻译 | 宿主只提供整行翻译/音译字符串，无逐字翻译数据，协议中的 `translated_characters` / `romanized_characters` 字段省略 |
+| 高潮标记 | 宿主未把 `PlaybackService.climax` 暴露给插件（`player.snapshot` 无该字段），改经 `ctx.kugou.request('songClimax', { hash })` 重新查询（需 `kugouApi` 能力，非 32 位十六进制 hash 的曲目不查询）；协议 `Metadata.Marker` 只承载一段，多段取最早的一段。上游跟踪：[hoowhoami/EchoMusicNext#72](https://github.com/hoowhoami/EchoMusicNext/issues/72) |
 
 ## 安装
 

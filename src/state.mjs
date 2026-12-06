@@ -37,6 +37,11 @@ export function createState() {
     // 最近一次进度采样是否真实推进（宿主快照无 isAdvancing，由连续采样推导）
     lastIsAdvancing: true,
     lastServerSeekTriggered: false,
+    // 当前曲目高潮片段的查询 { trackKey, segments }（segments 为 null 表示在途）；
+    // 只保留最近一次查询，切歌时整体替换以丢弃在途结果。片段按最新曲目时长惰性换算，
+    // climaxSyncedKey 记录最近一次比对过的标记键，变化时补发 MusicData
+    climax: null,
+    climaxSyncedKey: '',
     // 已启动的辅助进程（launch 结果：{ id, pid, ... }）
     helperProcesses: [],
     disposed: false,

@@ -9,6 +9,7 @@
 //   5b. 岛端 request_track_lyrics 命令兼容（触发 MusicData 重发）
 //   5c. 应用侧收藏变化 → set_favorite 上报（握手初始化差分基线）
 //   5d. 声明大单消息上限后，大封面 MusicData 不降级整包送达
+//   5e. 高潮标记：切歌后经 kugou.songClimax 查询并补发带 Marker 的 MusicData（单点、晚到结果丢弃、时长晚到）
 //   6. /seek 高频同步连接开启/更新/关闭
 //   7. 断线自动重连 + 设置保存重连
 //   8. deactivate 禁用通知
@@ -318,6 +319,14 @@ function createMockContext(options) {
       },
       terminate: () => immediateOp(null),
     },
+    // 高潮查询 Mock：fixture.climaxOp 可注入 DeferredOp 以控制响应时机，
+    // 未注入时立即返回 fixture.climaxSegments
+    kugou: {
+      request: (method, args) => {
+        calls.push({ type: 'kugou', method, args: { ...args } })
+        return fixture.climaxOp || immediateOp(fixture.climaxSegments)
+      },
+    },
     toast: {
       info: () => immediateOp(null),
       success: () => immediateOp(null),
@@ -413,6 +422,9 @@ function createFixture() {
     playMode: 0, // ListLoop → 'list'
     // 封面下载 Mock 字节（null = 3 字节 "IMG"）；大封面场景注入超限字节
     coverBytes: null,
+    // 高潮查询 Mock：songClimax 的响应片段与可选的挂起操作（见 ctx.kugou.request）
+    climaxSegments: [],
+    climaxOp: null,
     trackRevision: 1,
     lyricLines: [
       {
@@ -646,6 +658,125 @@ async function main() {
   fixture.coverBytes = null
   fixture.cover = 'https://example.test/cover.jpg'
 
+  console.log('\n[场景 5e] 高潮标记：切歌后经 kugou.songClimax 查询并补发 MusicData')
+  const climaxHashA = 'a'.repeat(32)
+  const climaxHashB = 'b'.repeat(32)
+  const climaxHashC = 'c'.repeat(32)
+  const climaxCalls = () => calls.filter(call => call.type === 'kugou' && call.method === 'songClimax')
+  const climaxTrack = (id, hash, title) => ({ id, hash, songId: id, title, artist: '歌手Y', cover: 'https://example.test/cover.jpg' })
+  const markerPushes = since => stub.received.slice(since).filter(entry => entry.kind === 'main' && entry.message.includes('"Marker"')).length
+
+  // A：查询挂起期间先到的 MusicData 不带 Marker；响应后才补发（多段取最早一段）
+  const climaxOpA = new DeferredOp()
+  fixture.climaxOp = climaxOpA
+  fixture.climaxSegments = [
+    { start_ms: 60000, end_ms: 120000, hash: climaxHashA },
+    { start_ms: 180000, end_ms: 200000, hash: climaxHashA },
+  ]
+  fixture.track = climaxTrack('900', climaxHashA, '高潮歌A')
+  ctx.__test.firePlayerEvent('trackchange')
+  const climaxPendingPush = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"MusicData"') && entry.message.includes('高潮歌A'),
+    5000,
+  )
+  check('高潮查询未返回时先发的 MusicData 不带 Marker', !JSON.parse(climaxPendingPush.entry.message).payload.Metadata.Marker, climaxPendingPush.entry.message.slice(0, 160))
+  await waitFor('kugou.songClimax 已发起', 3000, () => climaxCalls().length === 1)
+  check('经 kugou.songClimax 查询当前曲目 hash', climaxCalls()[0]?.args.hash === climaxHashA, JSON.stringify(climaxCalls()[0]?.args))
+
+  let climaxSince = stub.received.length
+  climaxOpA.resolve(fixture.climaxSegments)
+  const climaxPush = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"Marker"'),
+    5000,
+    climaxSince,
+  )
+  const climaxData = JSON.parse(climaxPush.entry.message)
+  check('高潮到位后补发带 Marker 的 MusicData（多段取最早一段）', climaxData.payload.Metadata.title === '高潮歌A' && JSON.stringify(climaxData.payload.Metadata.Marker) === JSON.stringify({ position_start: 60000, position_end: 120000 }), climaxPush.entry.message.slice(0, 200))
+
+  // B → C 连续切歌：B 的晚到结果必须丢弃，不能贴到 C 上；C 只有开始点 → 单点标记
+  const climaxOpB = new DeferredOp()
+  fixture.climaxOp = climaxOpB
+  fixture.track = climaxTrack('901', climaxHashB, '高潮歌B')
+  ctx.__test.firePlayerEvent('trackchange')
+  await waitFor('B 的高潮查询已发起', 3000, () => climaxCalls().length === 2)
+
+  const climaxOpC = new DeferredOp()
+  fixture.climaxOp = climaxOpC
+  fixture.climaxSegments = [{ start_ms: 30000, end_ms: null, hash: climaxHashC }]
+  fixture.track = climaxTrack('902', climaxHashC, '高潮歌C')
+  ctx.__test.firePlayerEvent('trackchange')
+  await waitFor('C 的高潮查询已发起', 3000, () => climaxCalls().length === 3)
+
+  climaxSince = stub.received.length
+  climaxOpB.resolve([{ start_ms: 90000, end_ms: 150000, hash: climaxHashB }])
+  await sleep(150)
+  check('切歌后上一首的晚到高潮结果被丢弃', markerPushes(climaxSince) === 0, `收到 ${markerPushes(climaxSince)} 条带 Marker 的推送`)
+
+  climaxOpC.resolve(fixture.climaxSegments)
+  const climaxSinglePush = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"Marker"'),
+    5000,
+    climaxSince,
+  )
+  const climaxSingleData = JSON.parse(climaxSinglePush.entry.message)
+  check('结束点缺失时下发单点 Marker', climaxSingleData.payload.Metadata.title === '高潮歌C' && JSON.stringify(climaxSingleData.payload.Metadata.Marker) === JSON.stringify({ position_start: 30000 }), climaxSinglePush.entry.message.slice(0, 200))
+
+  // 非 32 位十六进制 hash（本地文件等）：没有高潮数据，不发查询
+  fixture.climaxOp = null
+  fixture.track = climaxTrack('903', 'not-a-kugou-hash', '本地歌')
+  ctx.__test.firePlayerEvent('trackchange')
+  await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"MusicData"') && entry.message.includes('本地歌'),
+    5000,
+  )
+  await sleep(150)
+  check('无效 hash 的曲目不发起高潮查询', climaxCalls().length === 3, `共 ${climaxCalls().length} 次查询`)
+
+  // 切回已查询过的 C：无缓存，重新查询一次。换一张未缓存的封面，让首个 MusicData 的组装
+  // 真正经历一次异步等待——即使如此，查询结果到位后也只补发一次；后续场景的重连不应再查
+  fixture.climaxOp = null
+  fixture.track = { ...climaxTrack('902', climaxHashC, '高潮歌C'), cover: 'https://example.test/cover-c2.jpg' }
+  fixture.cover = 'https://example.test/cover-c2.jpg'
+  const climaxRequerySince = stub.received.length
+  ctx.__test.firePlayerEvent('trackchange')
+  await waitFor('切回 C 后重新查询', 3000, () => climaxCalls().length === 4)
+  await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"Marker"'),
+    5000,
+    climaxRequerySince,
+  )
+  await sleep(150)
+  check('查询结果与首个 MusicData 并发时也只补发一次带 Marker 的 MusicData', markerPushes(climaxRequerySince) === 1, `收到 ${markerPushes(climaxRequerySince)} 条带 Marker 的推送`)
+  fixture.cover = 'https://example.test/cover.jpg'
+
+  // 时长晚于查询结果到位（引擎 duration-change 才知道时长）：等时长就绪后按最新时长换算再补发。
+  // 时长就绪会经两条路径到达：宿主 changed 信号（onPlayerChanged）与播放器时钟事件
+  const lateClimax = async (id, hashChar, title, expectedCalls, makeDurationKnown) => {
+    fixture.durationMs = 0
+    fixture.climaxSegments = [{ start_ms: 60000, end_ms: 120000, hash: hashChar.repeat(32) }]
+    fixture.track = climaxTrack(id, hashChar.repeat(32), title)
+    ctx.__test.firePlayerEvent('trackchange')
+    await waitFor(`${title} 的高潮查询完成`, 3000, () => climaxCalls().length === expectedCalls)
+    const since = stub.received.length
+    await sleep(150)
+    check(`${title}：曲目时长未知时不补发 Marker`, markerPushes(since) === 0, `收到 ${markerPushes(since)} 条带 Marker 的推送`)
+
+    fixture.durationMs = 240000
+    makeDurationKnown()
+    const push = await stub.waitMessage(
+      entry => entry.kind === 'main' && entry.message.includes('"Marker"'),
+      5000,
+      since,
+    )
+    const data = JSON.parse(push.entry.message)
+    check(`${title}：时长就绪后按最新时长换算并补发`, data.payload.Metadata.title === title && JSON.stringify(data.payload.Metadata.Marker) === JSON.stringify({ position_start: 60000, position_end: 120000 }), push.entry.message.slice(0, 200))
+  }
+  await lateClimax('904', 'd', '高潮歌D', 5, () => ctx.__test.fireStateWatch())
+  await lateClimax('905', 'e', '高潮歌E', 6, () => {
+    fixture.positionMs += 200
+    ctx.__test.firePlayerEvent('clock')
+  })
+
   console.log('\n[场景 6] /seek 高频进度同步')
   mainConn.sendCommand('start_seek_sync', { interval: 50 })
   const seekConn = await stub.waitSeekConnection(5000)
@@ -730,6 +861,8 @@ async function main() {
   stub.mainConnections[stub.mainConnections.length - 1].socket.destroy()
   await stub.waitMainConnection(10000, totalBeforeDrop)
   check('断线 5s 后自动重连', stub.totalMainConnections > totalBeforeDrop)
+  // 当前曲目（高潮歌E）已取得标记：握手补查应直接跳过，不再请求 kugou.songClimax
+  check('重连后已取得高潮标记的曲目不重复查询', climaxCalls().length === 6, `共 ${climaxCalls().length} 次查询`)
 
   const pingMessage = await stub.waitMessage(entry => entry.kind === 'main' && entry.message.includes('"type":"ping"'), 12000)
   check('收到 10s 周期 ping', Boolean(pingMessage))

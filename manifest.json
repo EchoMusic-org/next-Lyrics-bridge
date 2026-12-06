@@ -4,7 +4,7 @@
   "kind": "qml-js",
   "id": "lyrics-bridge",
   "name": "灵动岛歌词",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "就是个灵动岛",
   "author": "xiaotian2333",
   "entry": "main.mjs",
@@ -14,7 +14,8 @@
   "capabilities": [
     "process",
     "webSocket",
-    "unrestrictedNetwork"
+    "unrestrictedNetwork",
+    "kugouApi"
   ],
   "requires": {
     "hostVersion": ">=0.1.10 <1.0.0",
