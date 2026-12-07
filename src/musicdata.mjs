@@ -46,7 +46,7 @@ export async function buildMusicDataPayload(state, ctx, snapshot, options = {}) 
     play_mode: getPlayModeString(state),
   }
   // 没有高潮标记时整个字段都不下发
-  const marker = getClimaxMarker(state, snapshot)
+  const marker = getClimaxMarker(ctx, snapshot)
   if (marker) metadata.Marker = marker
 
   return {
@@ -56,11 +56,11 @@ export async function buildMusicDataPayload(state, ctx, snapshot, options = {}) 
 }
 
 // MusicData 去重键：曲目身份 + 歌词文档序号 + 行数 + 收藏 + 播放模式 + 高潮标记
-export function getMusicDataKey(state, snapshot) {
+export function getMusicDataKey(state, snapshot, ctx) {
   const trackKey = getTrackKey(snapshot)
   const lyric = state.lyric || {}
   const lineCount = Array.isArray(lyric.lines) ? lyric.lines.length : 0
-  return `${trackKey}:${Number(lyric.revision) || 0}:${lineCount}:${snapshot?.favorite === true ? 'fav' : 'normal'}:${getPlayModeString(state)}:${getClimaxMarkerKey(state, snapshot)}`
+  return `${trackKey}:${Number(lyric.revision) || 0}:${lineCount}:${snapshot?.favorite === true ? 'fav' : 'normal'}:${getPlayModeString(state)}:${getClimaxMarkerKey(ctx, snapshot)}`
 }
 
 // 生效单消息上限对应的安全阈值：wsClient 构造时写入声明值或宿主默认 1MiB，
@@ -77,7 +77,7 @@ export async function sendMusicData(state, ctx, options = {}) {
   let snapshot = state.latestSnapshot
   if (!snapshot) return false
 
-  const musicDataKey = getMusicDataKey(state, snapshot)
+  const musicDataKey = getMusicDataKey(state, snapshot, ctx)
   if (!force && state.lastSentMusicDataKey === musicDataKey) return true
 
   try {

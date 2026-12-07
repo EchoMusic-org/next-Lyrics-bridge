@@ -1,7 +1,7 @@
 // 播放状态订阅与差分：把宿主 player/lyrics 的快照流差分为协议事件
 // （切歌方向 / 播放暂停 / 非自然 seek / 歌词变更 / 收藏音量播放模式）
 import { SEEK_THRESHOLD_MS } from './constants.mjs'
-import { loadClimaxMarker, resetClimaxMarker, syncClimaxMarker } from './climax.mjs'
+import { resetClimaxMarker, syncClimaxMarker } from './climax.mjs'
 import { sendMusicData, getMusicDataKey } from './musicdata.mjs'
 import { sendFavoriteState } from './favorite.mjs'
 import { sendPlayModeState } from './playmode.mjs'
@@ -109,9 +109,9 @@ function handleTrackChange(state, ctx, snapshot) {
     ? detectTrackDirection(ctx, previousIdentity, state.lastTrackIdentity)
     : 'next'
   sendPluginCommand(state, direction, { position_ms: snapshot.positionMs })
-  // 高潮数据异步查询：等本次 MusicData 发出后再查，到位后由 syncClimaxMarker 补发
+  // 高潮标记直接读宿主模型：首个 MusicData 组装时模型可能尚未就绪，
+  // 就绪后由 climaxchange 触发 syncClimaxMarker 补发
   void sendMusicData(state, ctx, { force: true, expectedTrackKey: newTrackKey })
-    .then(() => loadClimaxMarker(state, ctx))
 }
 
 // 播放/暂停状态变化
@@ -199,7 +199,7 @@ export function handleLyricSnapshot(state, ctx, payload) {
   if (!isWsOpen(state)) return
   const snapshot = state.latestSnapshot
   if (!snapshot) return
-  const musicDataKey = getMusicDataKey(state, snapshot)
+  const musicDataKey = getMusicDataKey(state, snapshot, ctx)
   if (state.lastSentMusicDataKey && state.lastSentMusicDataKey !== musicDataKey) {
     void sendMusicData(state, ctx, { force: true, expectedTrackKey: snapshot.trackKey })
   }
@@ -218,12 +218,13 @@ export async function initNowPlayingSubscription(state, ctx) {
     state.watchTrackKey = state.latestSnapshot.trackKey
   }
 
-  // 播放器事件：切歌 / 播放暂停 / 进度心跳
+  // 播放器事件：切歌 / 播放暂停 / 进度心跳 / 高潮模型变化
   const events = [
     ['trackchange', 'bridge-trackchange'],
     ['play', 'bridge-play'],
     ['pause', 'bridge-pause'],
     ['clock', 'bridge-clock'],
+    ['climaxchange', 'bridge-climaxchange'],
   ]
   for (const [event, id] of events) {
     state.playerEventLeases.push(ctx.player.on(id, event, raw => handlePlayerEvent(state, ctx, event, raw)))

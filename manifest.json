@@ -14,18 +14,18 @@
   "capabilities": [
     "process",
     "webSocket",
-    "unrestrictedNetwork",
-    "kugouApi"
+    "unrestrictedNetwork"
   ],
   "requires": {
-    "hostVersion": ">=0.1.10 <1.0.0",
+    "hostVersion": ">=0.1.12 <1.0.0",
     "sdkVersion": ">=1.0.0 <2.0.0",
     "features": [
       "lifecycle",
       "process.launch",
       "net.webSocket.client",
       "net.request",
-      "playback.controls"
+      "playback.controls",
+      "playback.climax"
     ]
   },
   "repo": "https://github.com/EchoMusic-org/next-Lyrics-bridge",
