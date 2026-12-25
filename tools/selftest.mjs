@@ -7,7 +7,7 @@
 //   4. 切歌差分 + 队列方向判断（next / prev）+ 新 MusicData
 //   5. 同曲目歌词文档更新 → MusicData 重发
 //   5b. 岛端 request_track_lyrics 命令兼容（触发 MusicData 重发）
-//   5c. 应用侧收藏变化 → set_favorite 上报（握手初始化差分基线）
+//   5c. 应用侧收藏/音量/播放模式变化 → 属性信号差分上报（不再依赖已移除的 ctx.onPlayerChanged）
 //   5d. 声明大单消息上限后，大封面 MusicData 不降级整包送达
 //   5e. 高潮标记：读取宿主 player.climax 模型并在 climaxchange 后补发 MusicData（多段取最早、单点、晚到通知丢弃、时长晚到）
 //   6. /seek 高频同步连接开启/更新/关闭
@@ -95,6 +95,19 @@ class DeferredOp {
 
 function fakeLease() {
   return { dispose() { } }
+}
+
+// 与 QJSEngine 暴露的 QObject 信号一致的 Mock：connect/disconnect 按引用管理，可主动发射
+function createMockSignal() {
+  const listeners = new Set()
+  return {
+    signal: {
+      connect: fn => { listeners.add(fn) },
+      disconnect: fn => { listeners.delete(fn) },
+    },
+    emit: () => { for (const fn of [...listeners]) fn() },
+    listenerCount: () => listeners.size,
+  }
 }
 
 // —— ctx.net.webSocket 的 Mock：包装 Node 内置 WebSocket，语义与宿主一致 ——
@@ -210,7 +223,12 @@ function createMockContext(options) {
   })
 
   const eventHandlers = {}
-  const stateWatchers = []
+  const playerSignals = {
+    favoriteChanged: createMockSignal(),
+    volumeChanged: createMockSignal(),
+    playModeChanged: createMockSignal(),
+    durationMsChanged: createMockSignal(),
+  }
   let lyricWatcher = null
 
   const ctx = {
@@ -343,10 +361,7 @@ function createMockContext(options) {
       disposers.push(callback)
       return fakeLease()
     },
-    onPlayerChanged: (id, callback) => {
-      stateWatchers.push(callback)
-      return fakeLease()
-    },
+    // 注意：宿主已移除 ctx.onPlayerChanged，Mock 故意不提供该方法以拦截回归
     lyrics: {
       onSnapshot: (id, callback, immediate) => {
         lyricWatcher = callback
@@ -355,6 +370,10 @@ function createMockContext(options) {
       },
     },
     player: {
+      favoriteChanged: playerSignals.favoriteChanged.signal,
+      volumeChanged: playerSignals.volumeChanged.signal,
+      playModeChanged: playerSignals.playModeChanged.signal,
+      durationMsChanged: playerSignals.durationMsChanged.signal,
       get snapshot() {
         return buildSnapshot()
       },
@@ -392,9 +411,10 @@ function createMockContext(options) {
         const handler = eventHandlers[event]
         if (handler) handler(buildSnapshot())
       },
-      fireStateWatch: () => {
-        for (const watcher of [...stateWatchers]) watcher()
+      firePlayerSignal: name => {
+        playerSignals[name]?.emit()
       },
+      signalListenerCount: () => Object.values(playerSignals).reduce((sum, item) => sum + item.listenerCount(), 0),
       fireLyric: () => {
         if (lyricWatcher) lyricWatcher(buildLyricPayload())
       },
@@ -479,6 +499,7 @@ async function main() {
   const firstMainSince = stub.mainConnections.length
   console.log('\n[场景 1] 激活插件并验证连接初始化推送')
   await bridge.activate(ctx)
+  check('激活后连接 4 个播放器属性信号（收藏/音量/播放模式/时长）', ctx.__test.signalListenerCount() === 4, `实际 ${ctx.__test.signalListenerCount()} 个`)
 
   const mainConn = await stub.waitMainConnection(5000, firstMainSince)
   check('主连接已建立', Boolean(mainConn))
@@ -636,13 +657,36 @@ async function main() {
   // 场景 2 已把 fixture.favorite 翻为 true 且基线已同步；这里从应用侧翻回 false
   const sinceFavWatch = stub.received.length
   fixture.favorite = false
-  ctx.__test.fireStateWatch()
+  ctx.__test.firePlayerSignal('favoriteChanged')
   const favWatch = await stub.waitMessage(
     entry => entry.kind === 'main' && entry.message.includes('"set_favorite"') && entry.message.includes('"is_favorite":false'),
     5000,
     sinceFavWatch,
   )
   check('应用内取消收藏上报 set_favorite(false)', Boolean(favWatch))
+
+  console.log('\n[场景 5c+] 音量 / 播放模式属性信号变化上报')
+  fixture.volume = 90
+  const sinceVolumeWatch = stub.received.length
+  ctx.__test.firePlayerSignal('volumeChanged')
+  const volWatch = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"set_volume"') && entry.message.includes('"volume":90'),
+    5000,
+    sinceVolumeWatch,
+  )
+  check('应用内音量变化经 volumeChanged 上报 set_volume(90)', Boolean(volWatch))
+  fixture.volume = 75
+
+  fixture.playMode = 2 // Shuffle → 'random'
+  const sinceModeWatch = stub.received.length
+  ctx.__test.firePlayerSignal('playModeChanged')
+  const modeWatch = await stub.waitMessage(
+    entry => entry.kind === 'main' && entry.message.includes('"set_play_mode"') && entry.message.includes('"mode":"random"'),
+    5000,
+    sinceModeWatch,
+  )
+  check('应用内播放模式变化经 playModeChanged 上报 set_play_mode(random)', Boolean(modeWatch))
+  fixture.playMode = 0
 
   console.log('\n[场景 5d] 声明大单消息上限后大封面整包送达（不降级）')
   // 780KB 原始字节 → base64 ≈ 1.02MiB：旧宿主 1MiB 硬限下必然降级；
@@ -731,7 +775,7 @@ async function main() {
   check('start 与 end 相等时下发单点 Marker', climaxSingleData.payload.Metadata.title === '高潮歌C' && JSON.stringify(climaxSingleData.payload.Metadata.Marker) === JSON.stringify({ position_start: 30000 }), climaxSinglePush.entry.message.slice(0, 200))
 
   // 时长晚于模型就绪（宿主 duration=0 时模型 count 为 0）：时长变化后重新换算再补发。
-  // 时长就绪会经两条路径到达：宿主 changed 信号（onPlayerChanged）与播放器时钟事件
+  // 时长就绪会经两条路径到达：宿主 durationMsChanged 信号与播放器时钟事件
   const lateClimax = async (id, hashChar, title, makeDurationKnown) => {
     fixture.durationMs = 0
     fixture.climaxRows = [{ start: 60000 / 240000, end: 120000 / 240000 }]
@@ -755,7 +799,7 @@ async function main() {
     const data = JSON.parse(push.entry.message)
     check(`${title}：时长就绪后按最新时长换算并补发`, data.payload.Metadata.title === title && JSON.stringify(data.payload.Metadata.Marker) === JSON.stringify({ position_start: 60000, position_end: 120000 }), push.entry.message.slice(0, 200))
   }
-  await lateClimax('904', 'd', '高潮歌D', () => ctx.__test.fireStateWatch())
+  await lateClimax('904', 'd', '高潮歌D', () => ctx.__test.firePlayerSignal('durationMsChanged'))
   await lateClimax('905', 'e', '高潮歌E', () => {
     fixture.positionMs += 200
     ctx.__test.firePlayerEvent('clock')
@@ -865,6 +909,7 @@ async function main() {
   const disabledMessage = await stub.waitMessage(entry => entry.kind === 'main' && entry.message.includes('"action":"disabled"'), 5000)
   check('停用后发送 disabled 命令', Boolean(disabledMessage))
   void disabledBefore
+  check('停用后播放器属性信号监听全部断开', ctx.__test.signalListenerCount() === 0, `剩余 ${ctx.__test.signalListenerCount()} 个未断开`)
   check('定时器全部回收', timers.every(timer => timer.disposed), `${timers.filter(timer => !timer.disposed).length} 个未回收`)
 
   await stub.shutdown()

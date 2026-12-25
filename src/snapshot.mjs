@@ -155,7 +155,8 @@ function handleProgress(state, ctx, snapshot) {
   if (state.lastIsPlaying !== isPlaying) state.lastIsPlaying = isPlaying
 }
 
-// 宿主状态差分（onPlayerChanged）：同曲目收藏变化 / 音量 / 播放模式 / 时长变化后的高潮标记
+// 属性信号差分（favoriteChanged/volumeChanged/playModeChanged/durationMsChanged）：
+// 同曲目收藏变化 / 音量 / 播放模式 / 时长变化后的高潮标记
 export function handleStateWatch(state, ctx) {
   if (state.disposed) return
   const snapshot = readSnapshot(ctx)
@@ -230,8 +231,21 @@ export async function initNowPlayingSubscription(state, ctx) {
     state.playerEventLeases.push(ctx.player.on(id, event, raw => handlePlayerEvent(state, ctx, event, raw)))
   }
 
-  // 收藏 / 音量 / 播放模式差分（宿主 changed 信号，低频状态变化）
-  state.stateWatchLease = ctx.onPlayerChanged('bridge-state-watch', () => handleStateWatch(state, ctx))
+  // 收藏 / 音量 / 播放模式 / 时长差分：ctx.onPlayerChanged 已被宿主移除，
+  // 按迁移指南直接连接具体属性信号（connect 与 disconnect 使用同一 handler 引用，
+  // 包装为 disposable 挂进 playerEventLeases，由 disposeBridge 在停用/销毁时统一断开）
+  const stateWatchSignals = ['favoriteChanged', 'volumeChanged', 'playModeChanged', 'durationMsChanged']
+  for (const name of stateWatchSignals) {
+    const signal = ctx.player?.[name]
+    if (!signal || typeof signal.connect !== 'function') continue
+    const handler = () => handleStateWatch(state, ctx)
+    signal.connect(handler)
+    state.playerEventLeases.push({
+      dispose() {
+        signal.disconnect(handler)
+      },
+    })
+  }
 
   // 歌词快照（含逐字/翻译/音译，immediate 立即交付初始数据）
   state.lyricLease = ctx.lyrics.onSnapshot('bridge-lyrics', payload => handleLyricSnapshot(state, ctx, payload), true)

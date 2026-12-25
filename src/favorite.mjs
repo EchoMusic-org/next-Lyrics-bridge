@@ -55,7 +55,7 @@ export async function handleSetFavorite(state, ctx, data) {
     return
   }
 
-  // 以翻转后的实际状态回发（onPlayerChanged 的差分也会兜底）
+  // 以翻转后的实际状态回发（favoriteChanged 信号的差分也会兜底）
   const next = readSnapshot(ctx)
   if (next) {
     state.latestSnapshot = next

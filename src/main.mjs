@@ -71,7 +71,7 @@ function disposeBridge(state, ctx) {
     try { lease?.dispose() } catch { }
   }
   state.playerEventLeases = []
-  for (const field of ['stateWatchLease', 'lyricLease']) {
+  for (const field of ['lyricLease']) {
     try { state[field]?.dispose() } catch { }
     state[field] = null
   }

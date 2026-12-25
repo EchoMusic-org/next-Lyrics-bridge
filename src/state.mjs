@@ -16,7 +16,6 @@ export function createState() {
     seq: 0,
     // 事件订阅注册句柄
     playerEventLeases: [],
-    stateWatchLease: null,
     lyricLease: null,
     // 归一化快照（snapshot.mjs 维护）；歌词独立保存，不随快照事件重建
     latestSnapshot: null,
